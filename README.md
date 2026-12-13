@@ -12,6 +12,8 @@ application-command, and byte-format libraries. See
 boundary used by desktop and the future WebAssembly frontend.
 Platform integration is defined in
 [`docs/PLATFORM_SERVICES.md`](docs/PLATFORM_SERVICES.md).
+The new UI architecture is documented in
+[`docs/RETAINED_UI_FOUNDATION.md`](docs/RETAINED_UI_FOUNDATION.md).
 
 ---
 

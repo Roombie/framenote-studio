@@ -30,6 +30,10 @@ target_link_libraries(framenote_application PUBLIC framenote_core)
 add_library(framenote_platform_contract STATIC src/platform/PlatformServices.cpp)
 target_include_directories(framenote_platform_contract PUBLIC include)
 
+add_library(framenote_retained_ui STATIC
+    src/retained/Widget.cpp src/retained/UiContext.cpp src/retained/Controls.cpp)
+target_include_directories(framenote_retained_ui PUBLIC include)
+
 add_library(framenote_formats STATIC
     src/io/FileManager.cpp src/io/AtomicFile.cpp src/io/ExportRasterUtils.cpp
     src/io/PngExporter.cpp src/io/GifExporter.cpp src/io/PaletteIO.cpp
@@ -46,6 +50,9 @@ if(BUILD_TESTING)
     add_executable(FramenotePlatformServiceTests tests/PlatformServiceTests.cpp)
     target_link_libraries(FramenotePlatformServiceTests PRIVATE framenote_platform_contract)
     add_test(NAME PlatformServiceRegression COMMAND FramenotePlatformServiceTests)
+    add_executable(FramenoteRetainedUiTests tests/RetainedUiTests.cpp)
+    target_link_libraries(FramenoteRetainedUiTests PRIVATE framenote_retained_ui)
+    add_test(NAME RetainedUiRegression COMMAND FramenoteRetainedUiTests)
 endif()
 if(NOT FRAMENOTE_BUILD_APP)
     return()

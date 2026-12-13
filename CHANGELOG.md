@@ -163,6 +163,17 @@ This release implements every item that the v0.2.x roadmap listed under
 - `.framenote` save/load format
 - PNG export
 - GIF export
+
+## Retained UI foundation milestone
+
+- Added a portable retained widget tree with measure/layout, painting,
+  clipping, hit testing, focus, pointer capture and invalidation.
+- Added modal overlays, scrolling, UTF-8/IME text input, DPI-scale tracking and
+  accessibility metadata.
+- Added initial stack, button, text-field and scroll-view controls.
+- Added six headless retained-UI regression scenarios while keeping the ImGui
+  production frontend intact.
+
 ## Platform services milestone
 
 - Added capability-oriented contracts for files, key-value storage, clipboard,
