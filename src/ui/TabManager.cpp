@@ -24,8 +24,9 @@
 #include <string>
 #include <vector>
 
-#include "io/FileDialog.h"
+#include "platform/PlatformDialogBridge.h"
 #include "io/FileManager.h"
+#include "platform/PlatformServices.h"
 #include "io/Settings.h"
 
 namespace Framenote {
@@ -297,13 +298,8 @@ static std::string fitTextMiddleEllipsis(const std::string& text, float maxWidth
 }
 
 static void showFileInFolder(const std::string& path) {
-#if defined(_WIN32)
-    std::string command = "explorer.exe /select,\"" + path + "\"";
-    system(command.c_str());
-#else
-    std::filesystem::path filePath(path);
-    SDL_OpenURL(filePath.parent_path().string().c_str());
-#endif
+    if (auto* platform = PlatformServices::current())
+        platform->shell().revealResource(path, [](bool, std::string) {});
 }
 
 void TabManager::render(ToolManager& toolManager) {
@@ -828,7 +824,7 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::BeginDisabled(isHomeModalActive());
 
     if (ImGui::Button("  Open File...  ", {240, 40})) {
-        std::string path = FileDialog::openFile(
+        std::string path = chooseOpenPath(
             "Framenote Files\0*.framenote\0All Files\0*.*\0",
             "Open Framenote File"
         );
@@ -1319,7 +1315,8 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::BeginDisabled(isHomeModalActive());
 
     if (ImGui::SmallButton("YouTube"))
-        SDL_OpenURL("https://www.youtube.com/@Roombie");
+        if (auto* platform = PlatformServices::current())
+            platform->shell().openExternalUrl("https://www.youtube.com/@Roombie", [](bool,std::string){});
 
     if (!isHomeModalActive() && ImGui::IsItemHovered())
         ImGui::SetTooltip("youtube.com/@Roombie");
@@ -1327,7 +1324,8 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::SameLine();
 
     if (ImGui::SmallButton("Twitter / X"))
-        SDL_OpenURL("https://x.com/Roombie_");
+        if (auto* platform = PlatformServices::current())
+            platform->shell().openExternalUrl("https://x.com/Roombie_", [](bool,std::string){});
 
     if (!isHomeModalActive() && ImGui::IsItemHovered())
         ImGui::SetTooltip("x.com/Roombie_");
@@ -1335,7 +1333,8 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::SameLine();
 
     if (ImGui::SmallButton("Itch.io"))
-        SDL_OpenURL("https://roombiedev.itch.io/");
+        if (auto* platform = PlatformServices::current())
+            platform->shell().openExternalUrl("https://roombiedev.itch.io/", [](bool,std::string){});
 
     if (!isHomeModalActive() && ImGui::IsItemHovered())
         ImGui::SetTooltip("roombiedev.itch.io");
@@ -1442,7 +1441,7 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
                         continue;
 
                     std::string err;
-                    auto doc = FileManager::load(entry.recoveryPath, err);
+                    auto doc = m_recoveryManager.loadDocument(entry, err);
 
                     if (doc) {
                         if (!entry.sourcePath.empty())

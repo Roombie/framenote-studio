@@ -1,8 +1,8 @@
 #include "io/Settings.h"
 #include "io/AtomicFile.h"
+#include "platform/PlatformServices.h"
 
 #include <nlohmann/json.hpp>
-#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -30,12 +30,11 @@ Settings& Settings::instance() {
 }
 
 std::string Settings::preferencesDir() {
-    char* prefPath = SDL_GetPrefPath("Roombie", "FramenoteStudio");
-    std::string base = prefPath ? prefPath : ".";
-    if (prefPath) SDL_free(prefPath);
-    std::error_code ec;
-    std::filesystem::create_directories(base, ec);
-    return base;
+    if (auto* platform = PlatformServices::current()) {
+        const std::string path = platform->storage().nativePath(".");
+        if (!path.empty()) return path;
+    }
+    return ".";
 }
 
 std::string Settings::settingsPath() const {
@@ -127,16 +126,21 @@ bool Settings::saveTo(const std::string& path, std::string& outError) const {
 }
 
 void Settings::load() {
-    std::string error;
-    if (!std::filesystem::exists(std::filesystem::u8path(settingsPath()))) return;
-    if (!loadFrom(settingsPath(), error))
-        SDL_Log("Settings load failed (using defaults): %s", error.c_str());
+    auto* platform = PlatformServices::current();
+    if (!platform || !platform->storage().contains("settings.json")) return;
+    platform->storage().get("settings.json", [this](bool ok, PlatformBytes data, std::string) {
+        if (!ok) return;
+        std::string error;
+        parse(std::string(reinterpret_cast<const char*>(data.data()), data.size()), error);
+    });
 }
 
 void Settings::save() const {
-    std::string error;
-    if (!saveTo(settingsPath(), error))
-        SDL_Log("Settings save failed: %s", error.c_str());
+    auto* platform = PlatformServices::current();
+    if (!platform) return;
+    const std::string text = serialize();
+    platform->storage().put("settings.json", PlatformBytes(text.begin(), text.end()),
+                              [](bool, std::string) {});
 }
 
 } // namespace Framenote

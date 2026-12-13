@@ -4,7 +4,7 @@
 #include "core/History.h"
 #include "core/Version.h"
 #include "tools/EditorActions.h"
-#include "io/FileDialog.h"
+#include "platform/PlatformDialogBridge.h"
 #include "io/FileManager.h"
 #include "io/Settings.h"
 #include "ui/ModalUtils.h"
@@ -270,10 +270,9 @@ void MainWindow::render() {
     // Layout changes must happen before any window of this frame is submitted.
     m_tabManager->applyPendingLayout();
 
-    // Native dialogs are synchronous; a missing backend (Linux without zenity
-    // or kdialog) is reported here so every call site stays simple.
+    // The transitional desktop bridge reports adapter errors here.
     {
-        const std::string dialogError = FileDialog::takeLastError();
+        const std::string dialogError = takePlatformDialogError();
         if (!dialogError.empty())
             showError(dialogError);
     }
@@ -306,7 +305,7 @@ void MainWindow::render() {
 
         // Ctrl+O -- Open file
         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_O, false)) {
-            std::string path = FileDialog::openFile(
+            std::string path = chooseOpenPath(
                 FILTER_FRAMENOTE,
                 "Open Framenote File"
             );
@@ -345,7 +344,7 @@ void MainWindow::render() {
 
             if (tab && tab->document->isDirty()) {
                 if (tab->document->filePath().empty()) {
-                    std::string path = FileDialog::saveFile(
+                    std::string path = chooseSavePath(
                         FILTER_FRAMENOTE,
                         "framenote",
                         "Save Framenote Project"
@@ -366,7 +365,7 @@ void MainWindow::render() {
             auto* tab = m_tabManager->activeTab();
 
             if (tab) {
-                std::string path = FileDialog::saveFile(
+                std::string path = chooseSavePath(
                     FILTER_FRAMENOTE,
                     "framenote",
                     "Save Framenote Project As"
@@ -469,7 +468,7 @@ void MainWindow::renderMenuBar() {
             }
 
             if (ImGui::MenuItem("Open...", "Ctrl+O")) {
-                std::string path = FileDialog::openFile(
+                std::string path = chooseOpenPath(
                     FILTER_FRAMENOTE,
                     "Open Framenote File"
                 );
@@ -488,7 +487,7 @@ void MainWindow::renderMenuBar() {
 
             if (ImGui::MenuItem("Save Project", "Ctrl+S")) {
                 if (tab->document->filePath().empty()) {
-                    std::string path = FileDialog::saveFile(
+                    std::string path = chooseSavePath(
                         FILTER_FRAMENOTE,
                         "framenote",
                         "Save Framenote Project"
@@ -509,7 +508,7 @@ void MainWindow::renderMenuBar() {
             ImGui::BeginDisabled(!hasTab);
 
             if (ImGui::MenuItem("Save Project As...", "Ctrl+Shift+S")) {
-                std::string path = FileDialog::saveFile(
+                std::string path = chooseSavePath(
                     FILTER_FRAMENOTE,
                     "framenote",
                     "Save Framenote Project As"
@@ -551,9 +550,8 @@ void MainWindow::renderMenuBar() {
             ImGui::Separator();
 
             if (ImGui::MenuItem("Quit", "Alt+F4")) {
-                SDL_Event e;
-                e.type = SDL_EVENT_QUIT;
-                SDL_PushEvent(&e);
+                if (auto* platform = PlatformServices::current())
+                    platform->lifecycle().requestQuit();
             }
 
             ImGui::EndMenu();

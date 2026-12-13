@@ -27,6 +27,9 @@ add_library(framenote_application STATIC src/application/EditorCommand.cpp)
 target_include_directories(framenote_application PUBLIC include)
 target_link_libraries(framenote_application PUBLIC framenote_core)
 
+add_library(framenote_platform_contract STATIC src/platform/PlatformServices.cpp)
+target_include_directories(framenote_platform_contract PUBLIC include)
+
 add_library(framenote_formats STATIC
     src/io/FileManager.cpp src/io/AtomicFile.cpp src/io/ExportRasterUtils.cpp
     src/io/PngExporter.cpp src/io/GifExporter.cpp src/io/PaletteIO.cpp
@@ -40,6 +43,9 @@ if(BUILD_TESTING)
     target_link_libraries(FramenoteCoreTests PRIVATE
         framenote_core framenote_application framenote_formats)
     add_test(NAME CoreRegression COMMAND FramenoteCoreTests ${CMAKE_BINARY_DIR}/test-output)
+    add_executable(FramenotePlatformServiceTests tests/PlatformServiceTests.cpp)
+    target_link_libraries(FramenotePlatformServiceTests PRIVATE framenote_platform_contract)
+    add_test(NAME PlatformServiceRegression COMMAND FramenotePlatformServiceTests)
 endif()
 if(NOT FRAMENOTE_BUILD_APP)
     return()
@@ -120,6 +126,9 @@ set(SOURCES
     src/io/RecoveryManager.cpp
     src/io/Settings.cpp
 
+    # Desktop platform adapter
+    src/platform/DesktopPlatformServices.cpp
+
     # Dear ImGui (vendored)
     third_party/imgui/imgui.cpp
     third_party/imgui/imgui_draw.cpp
@@ -156,7 +165,11 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3
-    framenote_core framenote_application framenote_formats)
+    framenote_core framenote_application framenote_formats framenote_platform_contract)
+
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE shell32)
+endif()
 
 if(MSVC)
     target_link_options(${PROJECT_NAME} PRIVATE
@@ -218,7 +231,10 @@ if(BUILD_TESTING)
     target_include_directories(FramenoteEditorTests PRIVATE
         $<TARGET_PROPERTY:FramenoteStudio,INCLUDE_DIRECTORIES>)
     target_link_libraries(FramenoteEditorTests PRIVATE SDL3::SDL3
-        framenote_core framenote_application framenote_formats)
+        framenote_core framenote_application framenote_formats framenote_platform_contract)
+    if(WIN32)
+        target_link_libraries(FramenoteEditorTests PRIVATE shell32)
+    endif()
     if(MSVC)
         target_compile_definitions(FramenoteEditorTests PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()

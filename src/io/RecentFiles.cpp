@@ -1,11 +1,11 @@
 #include "io/RecentFiles.h"
 #include "io/AtomicFile.h"
+#include "platform/PlatformServices.h"
 
 #include "core/Frame.h"
 #include "core/Thumbnail.h"
 
 #include <nlohmann/json.hpp>
-#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <chrono>
@@ -43,21 +43,9 @@ RecentFiles::RecentFiles() {
 }
 
 std::string RecentFiles::configPath() const {
-    char* prefPath = SDL_GetPrefPath("Roombie", "FramenoteStudio");
-
-    std::string basePath;
-
-    if (prefPath) {
-        basePath = prefPath;
-        SDL_free(prefPath);
-    }
-    else {
-        basePath = ".";
-    }
-
-    std::filesystem::create_directories(basePath);
-
-    return (std::filesystem::path(basePath) / "recent_files.json").string();
+    if (auto* platform = PlatformServices::current())
+        return platform->storage().nativePath("recent_files.json");
+    return "recent_files.json";
 }
 
 std::string RecentFiles::fileNameFromPath(const std::string& path) {
@@ -90,13 +78,18 @@ std::string RecentFiles::nowString() {
 void RecentFiles::load() {
     m_entries.clear();
 
-    std::ifstream file(configPath(), std::ios::binary);
-
-    if (!file.is_open())
-        return;
+    auto* platform = PlatformServices::current();
+    if (!platform || !platform->storage().contains("recent_files.json")) return;
+    std::string contents; bool available = false;
+    platform->storage().get("recent_files.json",
+        [&](bool ok, PlatformBytes data, std::string) {
+            available = ok;
+            if (ok) contents.assign(reinterpret_cast<const char*>(data.data()), data.size());
+        });
+    if (!available) return;
 
     try {
-        json j = json::parse(file);
+        json j = json::parse(contents);
 
         if (j.contains("showThumbnails") && j["showThumbnails"].is_boolean())
             m_showThumbnails = j["showThumbnails"].get<bool>();
@@ -202,9 +195,11 @@ void RecentFiles::save() const {
 
     j["recentFiles"] = recent;
 
-    std::string error;
-    if (!writeAtomicText(configPath(), j.dump(2), error))
-        SDL_Log("Recent files save failed: %s", error.c_str());
+    if (auto* platform = PlatformServices::current()) {
+        const std::string text = j.dump(2);
+        platform->storage().put("recent_files.json", PlatformBytes(text.begin(), text.end()),
+                                  [](bool, std::string) {});
+    }
 }
 
 void RecentFiles::addOrUpdate(const std::string& path, const Document& doc) {
@@ -297,7 +292,9 @@ bool RecentFiles::existsOnDisk(const RecentFileEntry& entry) const {
     if (entry.path.empty())
         return false;
 
-    return std::filesystem::exists(entry.path);
+    if (auto* platform = PlatformServices::current())
+        return platform->files().exists(entry.path);
+    return false;
 }
 
 void RecentFiles::sortEntries() {

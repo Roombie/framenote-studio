@@ -163,7 +163,20 @@ This release implements every item that the v0.2.x roadmap listed under
 - `.framenote` save/load format
 - PNG export
 - GIF export
-# Portable foundation milestone
+## Platform services milestone
+
+- Added capability-oriented contracts for files, key-value storage, clipboard,
+  shell integration, clock, tasks and application lifecycle.
+- Added a Windows/macOS/Linux desktop service adapter and installed it at the
+  application boundary.
+- Routed settings, recent-file metadata and recovery projects through storage
+  services; recovery projects now travel as serialized bytes.
+- Removed direct shell command execution and direct platform calls from UI
+  code, including file reveal, links and file-dialog entry points.
+- Added headless service-contract regression tests and WebAssembly host
+  guidance.
+
+## Portable foundation milestone
 
 - Split the headless model, application commands, and project codecs into
   reusable CMake libraries with no SDL/ImGui dependency in the core.

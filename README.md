@@ -10,6 +10,8 @@ The codebase now includes a portable foundation split into headless core,
 application-command, and byte-format libraries. See
 [`docs/PORTABLE_FOUNDATION.md`](docs/PORTABLE_FOUNDATION.md) for the platform
 boundary used by desktop and the future WebAssembly frontend.
+Platform integration is defined in
+[`docs/PLATFORM_SERVICES.md`](docs/PLATFORM_SERVICES.md).
 
 ---
 

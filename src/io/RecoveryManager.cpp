@@ -2,9 +2,9 @@
 
 #include "io/FileManager.h"
 #include "io/AtomicFile.h"
+#include "platform/PlatformServices.h"
 
 #include <nlohmann/json.hpp>
-#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <chrono>
@@ -43,21 +43,9 @@ RecoveryManager::RecoveryManager() {
 }
 
 std::string RecoveryManager::baseDir() const {
-    char* prefPath = SDL_GetPrefPath("Roombie", "FramenoteStudio");
-
-    std::string result;
-
-    if (prefPath) {
-        result = prefPath;
-        SDL_free(prefPath);
-    }
-    else {
-        result = ".";
-    }
-
-    std::filesystem::create_directories(result);
-
-    return result;
+    if (auto* platform = PlatformServices::current())
+        return platform->storage().nativePath(".");
+    return ".";
 }
 
 std::string RecoveryManager::recoveryDir() const {
@@ -113,13 +101,18 @@ std::string RecoveryManager::makeId() {
 void RecoveryManager::load() {
     m_entries.clear();
 
-    std::ifstream file(indexPath(), std::ios::binary);
-
-    if (!file.is_open())
-        return;
+    auto* platform = PlatformServices::current();
+    constexpr const char* IndexKey = "recovery/recovery_index.json";
+    if (!platform || !platform->storage().contains(IndexKey)) return;
+    std::string contents; bool available = false;
+    platform->storage().get(IndexKey, [&](bool ok, PlatformBytes data, std::string) {
+        available = ok;
+        if (ok) contents.assign(reinterpret_cast<const char*>(data.data()), data.size());
+    });
+    if (!available) return;
 
     try {
-        json j = json::parse(file);
+        json j = json::parse(contents);
 
         if (!j.contains("recoveries") || !j["recoveries"].is_array())
             return;
@@ -132,6 +125,9 @@ void RecoveryManager::load() {
 
             entry.id           = item.value("id", "");
             entry.recoveryPath = item.value("recoveryPath", "");
+            entry.storageKey   = item.value("storageKey", "");
+            if (entry.storageKey.empty() && !entry.id.empty())
+                entry.storageKey = "recovery/" + entry.id + ".framenote";
             entry.displayName  = item.value("displayName", "");
             entry.sourcePath   = item.value("sourcePath", "");
             entry.savedAt      = item.value("savedAt", "");
@@ -193,6 +189,7 @@ void RecoveryManager::save() const {
         json item = {
             {"id", entry.id},
             {"recoveryPath", entry.recoveryPath},
+            {"storageKey", entry.storageKey},
             {"displayName", entry.displayName},
             {"sourcePath", entry.sourcePath},
             {"savedAt", entry.savedAt},
@@ -215,9 +212,11 @@ void RecoveryManager::save() const {
         j["recoveries"].push_back(item);
     }
 
-    std::string error;
-    if (!writeAtomicText(indexPath(), j.dump(2), error))
-        SDL_Log("Recovery index save failed: %s", error.c_str());
+    if (auto* platform = PlatformServices::current()) {
+        const std::string text = j.dump(2);
+        platform->storage().put("recovery/recovery_index.json",
+            PlatformBytes(text.begin(), text.end()), [](bool, std::string) {});
+    }
 }
 
 bool RecoveryManager::autosave(DocumentTab& tab, std::string& outError) {
@@ -230,19 +229,24 @@ bool RecoveryManager::autosave(DocumentTab& tab, std::string& outError) {
     if (tab.recoveryId.empty())
         tab.recoveryId = makeId();
 
-    if (tab.recoveryPath.empty()) {
-        tab.recoveryPath =
-            (std::filesystem::path(recoveryDir()) /
-             (tab.recoveryId + ".framenote")).string();
-    }
-
-    if (!FileManager::save(*tab.document, tab.recoveryPath, outError))
+    auto* platform = PlatformServices::current();
+    if (!platform) { outError = "No recovery storage service is available"; return false; }
+    const std::string storageKey = "recovery/" + tab.recoveryId + ".framenote";
+    FileManager::Bytes bytes;
+    if (!FileManager::serialize(*tab.document, bytes, outError))
         return false;
+    bool stored = false;
+    platform->storage().put(storageKey, std::move(bytes),
+        [&](bool ok, std::string error) { stored = ok; if (!ok) outError = std::move(error); });
+    if (!stored) return false;
+    tab.recoveryPath = platform->storage().nativePath(storageKey);
+    if (tab.recoveryPath.empty()) tab.recoveryPath = storageKey;
 
     RecoveryEntry entry;
 
     entry.id = tab.recoveryId;
     entry.recoveryPath = tab.recoveryPath;
+    entry.storageKey = storageKey;
     entry.displayName = tab.name.empty() ? "untitled" : tab.name;
     entry.sourcePath = tab.document->filePath();
     entry.savedAt = nowString();
@@ -261,6 +265,24 @@ bool RecoveryManager::autosave(DocumentTab& tab, std::string& outError) {
     save();
 
     return true;
+}
+
+std::unique_ptr<Document> RecoveryManager::loadDocument(const RecoveryEntry& entry,
+                                                        std::string& outError) const {
+    auto* platform = PlatformServices::current();
+    if (!platform) { outError = "No recovery storage service is available"; return nullptr; }
+    const std::string key = entry.storageKey.empty()
+        ? "recovery/" + entry.id + ".framenote" : entry.storageKey;
+    PlatformBytes bytes; bool loaded = false;
+    platform->storage().get(key, [&](bool ok, PlatformBytes data, std::string error) {
+        loaded = ok; bytes = std::move(data); if (!ok) outError = std::move(error);
+    });
+    if (!loaded) return nullptr;
+    DocumentOrigin origin;
+    origin.kind = DocumentOriginKind::Recovery;
+    origin.displayName = entry.displayName;
+    origin.opaqueId = key;
+    return FileManager::deserialize(bytes, outError, nullptr, std::move(origin));
 }
 
 void RecoveryManager::upsertEntry(const RecoveryEntry& entry) {
@@ -298,9 +320,10 @@ void RecoveryManager::remove(const std::string& id) {
     );
 
     if (it != m_entries.end()) {
-        if (!it->recoveryPath.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(it->recoveryPath, ec);
+        if (auto* platform = PlatformServices::current()) {
+            const std::string key = it->storageKey.empty()
+                ? "recovery/" + it->id + ".framenote" : it->storageKey;
+            platform->storage().erase(key, [](bool, std::string) {});
         }
 
         m_entries.erase(it);
@@ -310,9 +333,10 @@ void RecoveryManager::remove(const std::string& id) {
 
 void RecoveryManager::clearAll() {
     for (const auto& entry : m_entries) {
-        if (!entry.recoveryPath.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(entry.recoveryPath, ec);
+        if (auto* platform = PlatformServices::current()) {
+            const std::string key = entry.storageKey.empty()
+                ? "recovery/" + entry.id + ".framenote" : entry.storageKey;
+            platform->storage().erase(key, [](bool, std::string) {});
         }
     }
 
@@ -348,10 +372,12 @@ void RecoveryManager::pruneMissingFiles() {
             m_entries.begin(),
             m_entries.end(),
             [&changed](const RecoveryEntry& entry) {
-                if (entry.recoveryPath.empty())
+                if (entry.id.empty())
                     return true;
-
-                if (!std::filesystem::exists(entry.recoveryPath)) {
+                auto* platform = PlatformServices::current();
+                const std::string key = entry.storageKey.empty()
+                    ? "recovery/" + entry.id + ".framenote" : entry.storageKey;
+                if (!platform || !platform->storage().contains(key)) {
                     changed = true;
                     return true;
                 }

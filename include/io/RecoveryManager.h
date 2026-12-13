@@ -11,6 +11,7 @@ namespace Framenote {
 struct RecoveryEntry {
     std::string id;
     std::string recoveryPath;
+    std::string storageKey;
     std::string displayName;
     std::string sourcePath;
     std::string savedAt;
@@ -40,6 +41,8 @@ public:
     void save() const;
 
     bool autosave(DocumentTab& tab, std::string& outError);
+    std::unique_ptr<Document> loadDocument(const RecoveryEntry& entry,
+                                           std::string& outError) const;
 
     void remove(const std::string& id);
     void clearAll();

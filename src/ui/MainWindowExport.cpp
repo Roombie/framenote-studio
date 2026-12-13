@@ -1,7 +1,7 @@
 #include "ui/MainWindow.h"
 #include "ui/ModalUtils.h"
 
-#include "io/FileDialog.h"
+#include "platform/PlatformDialogBridge.h"
 #include "io/GifExporter.h"
 #include "tools/EditorActions.h"
 #include "io/PngExporter.h"
@@ -277,7 +277,7 @@ void MainWindow::renderExportDialog() {
                 static_cast<ExportBackgroundMode>(m_exportBackground);
 
             if (m_exportType == ExportType::GIF) {
-                std::string path = FileDialog::saveFile(
+                std::string path = chooseSavePath(
                     FILTER_GIF,
                     "gif",
                     "Export as GIF"
@@ -302,7 +302,7 @@ void MainWindow::renderExportDialog() {
                 }
             }
             else if (m_exportType == ExportType::PNG) {
-                std::string path = FileDialog::saveFile(
+                std::string path = chooseSavePath(
                     FILTER_PNG,
                     "png",
                     "Export Frame as PNG"
@@ -329,7 +329,7 @@ void MainWindow::renderExportDialog() {
                 }
             }
             else if (m_exportType == ExportType::PNGSequence) {
-                std::string path = FileDialog::saveFile(
+                std::string path = chooseSavePath(
                     FILTER_PNG,
                     "png",
                     "Export PNG Sequence (choose base name)"

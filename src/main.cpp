@@ -21,6 +21,7 @@
 #include "ui/TabManager.h"
 #include "ui/IconLoader.h"
 #include "tools/ToolManager.h"
+#include "platform/DesktopPlatformServices.h"
 
 static constexpr int WINDOW_W = 1280;
 static constexpr int WINDOW_H = 800;
@@ -38,6 +39,9 @@ int main(int argc, char* argv[]) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
+
+    Framenote::DesktopPlatformServices platformServices;
+    Framenote::PlatformServices::setCurrent(&platformServices);
 
     // Set the working directory to the folder that holds assets/ so relative
     // asset paths (icons, etc.) resolve regardless of how the app is launched:

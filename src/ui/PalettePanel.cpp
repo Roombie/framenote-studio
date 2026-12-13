@@ -1,5 +1,5 @@
 #include "ui/PalettePanel.h"
-#include "io/FileDialog.h"
+#include "platform/PlatformDialogBridge.h"
 #include "io/PaletteIO.h"
 #include "io/Settings.h"
 #include "core/PaletteOps.h"
@@ -1148,7 +1148,7 @@ void PalettePanel::renderToolbar(Palette& palette) {
 
     // ── Import ───────────────────────────────────────────────────────────────
     if (ImGui::Button("Import##palette", {btnW, 0})) {
-        std::string path = FileDialog::openFile(
+        std::string path = chooseOpenPath(
             "Palette Files (pal, gpl, txt, hex)\0*.pal;*.gpl;*.txt;*.hex\0All Files\0*.*\0",
             "Import Palette"
         );
@@ -1185,7 +1185,7 @@ void PalettePanel::renderToolbar(Palette& palette) {
         for (const auto& item : items) {
             if (!ImGui::MenuItem(item.label))
                 continue;
-            std::string path = FileDialog::saveFile(item.filter, item.ext, "Export Palette");
+            std::string path = chooseSavePath(item.filter, item.ext, "Export Palette");
             if (path.empty())
                 continue;
             std::string error;
