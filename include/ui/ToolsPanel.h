@@ -9,7 +9,7 @@ public:
     ToolsPanel(ToolManager* toolManager, ToolIcons* icons = nullptr)
         : m_toolManager(toolManager), m_icons(icons) {}
 
-    void render();
+    void render(bool* open = nullptr);
 
 private:
     ToolManager* m_toolManager;

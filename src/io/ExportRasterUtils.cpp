@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 
 namespace Framenote {
 namespace ExportRasterUtils {
@@ -33,6 +34,20 @@ void applyBackground(
 }
 
 } // namespace
+
+bool validateRasterSize(int canvasW, int canvasH, int scale, int& outW, int& outH, std::string& error) {
+    scale = std::clamp(scale, 1, 64);
+    const int64_t w = static_cast<int64_t>(canvasW) * scale;
+    const int64_t h = static_cast<int64_t>(canvasH) * scale;
+    constexpr int64_t MaxBytes = 256ll * 1024 * 1024;
+    if (canvasW <= 0 || canvasH <= 0 || w > 65535 || h > 65535 || w * h * 4 > MaxBytes) {
+        error = "Export dimensions exceed the supported size (65535 per axis, 256 MiB raster).";
+        return false;
+    }
+    outW = static_cast<int>(w);
+    outH = static_cast<int>(h);
+    return true;
+}
 
 bool normalizeFrameRange(
     const Document& doc,
@@ -79,15 +94,17 @@ void writeScaledVisibleRGBA(
 ) {
     scale = std::clamp(scale, 1, 64);
 
-    const int outW = canvasW * scale;
-    const int outH = canvasH * scale;
+    int outW = 0, outH = 0;
+    std::string error;
+    if (!validateRasterSize(canvasW, canvasH, scale, outW, outH, error))
+        throw std::invalid_argument(error);
 
     const int bufW = frame.bufferWidth();
     const int bufH = frame.bufferHeight();
 
     const auto& src = frame.pixels();
 
-    out.assign(static_cast<size_t>(outW * outH * 4), 0);
+    out.assign(static_cast<size_t>(outW) * outH * 4, 0);
 
     for (int py = 0; py < outH; ++py) {
         int srcY = py / scale;

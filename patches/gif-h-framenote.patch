@@ -1,0 +1,53 @@
+--- a/third_party/gif-h/gif.h
++++ b/third_party/gif-h/gif.h
+@@ -520,6 +520,13 @@
+     {
+         // if a previous color is available, and it matches the current color,
+         // set the pixel to transparent
++#ifdef GIF_INPUT_ALPHA
++        if (nextFrame[3] < 128) {
++            outFrame[0] = outFrame[1] = outFrame[2] = 0;
++            outFrame[3] = kGifTransIndex;
++        }
++        else
++#endif
+         if(lastFrame &&
+            lastFrame[0] == nextFrame[0] &&
+            lastFrame[1] == nextFrame[1] &&
+@@ -639,7 +646,11 @@
+     fputc(0x21, f);
+     fputc(0xf9, f);
+     fputc(0x04, f);
++#ifdef GIF_DISPOSAL_METHOD
++    fputc((GIF_DISPOSAL_METHOD << 2) | 1, f);
++#else
+     fputc(0x05, f); // leave prev frame in place, this frame has transparency
++#endif
+     fputc(delay & 0xff, f);
+     fputc((delay >> 8) & 0xff, f);
+     fputc(kGifTransIndex, f); // transparent color index
+@@ -831,7 +842,7 @@
+     const uint8_t* oldImage = writer->firstFrame? NULL : writer->oldImage;
+     writer->firstFrame = false;
+ 
+-    GifPalette pal;
++    GifPalette pal = {};
+     GifMakePalette((dither? NULL : oldImage), image, width, height, bitDepth, dither, &pal);
+ 
+     if(dither)
+@@ -852,13 +863,13 @@
+     if(!writer->f) return false;
+ 
+     fputc(0x3b, writer->f); // end of file
+-    fclose(writer->f);
++    const bool closeOK = fclose(writer->f) == 0;
+     GIF_FREE(writer->oldImage);
+ 
+     writer->f = NULL;
+     writer->oldImage = NULL;
+ 
+-    return true;
++    return closeOK;
+ }
+ 
+ #endif

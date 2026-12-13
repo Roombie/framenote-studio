@@ -41,19 +41,20 @@ bool PngExporter::exportFrame(
     int canvasW = doc.canvasSize().width;
     int canvasH = doc.canvasSize().height;
 
+    int outW = 0, outH = 0;
+    if (!ExportRasterUtils::validateRasterSize(canvasW, canvasH, scale, outW, outH, outError)) return false;
     std::vector<uint8_t> rgba;
 
+    // Flatten all visible layers before scaling.
+    const Frame composite = doc.compositeFrame(frameIndex);
     ExportRasterUtils::writeScaledVisibleRGBA(
-        doc.frame(frameIndex),
+        composite,
         canvasW,
         canvasH,
         scale,
         opts.background,
         rgba
     );
-
-    int outW = canvasW * scale;
-    int outH = canvasH * scale;
 
     if (!stbi_write_png(path.c_str(), outW, outH, 4, rgba.data(), outW * 4)) {
         outError = "Failed to write PNG: " + path;
@@ -94,7 +95,7 @@ bool PngExporter::exportSequence(
     }
 
     for (int i = startFrame; i <= endFrame; ++i) {
-        char suffix[16];
+        char suffix[32];
         std::snprintf(suffix, sizeof(suffix), "_%04d.png", i + 1);
 
         std::string path = basePath + suffix;

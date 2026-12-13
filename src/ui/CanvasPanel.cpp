@@ -82,12 +82,23 @@ void CanvasPanel::render() {
     float originX = panelPos.x + (panelSize.x - canvasW) * 0.5f + m_panX;
     float originY = panelPos.y + (panelSize.y - canvasH) * 0.5f + m_panY;
 
-    auto& frame = m_document->frame(m_timeline->currentFrame());
-    m_renderer->uploadFrame(frame);
+    const int frameIndex = m_timeline->currentFrame();
+    std::vector<uint8_t> localScratch;
+    std::vector<uint8_t>& scratch = m_tab ? m_tab->compositeScratch : localScratch;
+    std::vector<uint8_t>& onionScratch = m_tab ? m_tab->onionScratch : localScratch;
 
-    if (m_timeline->onionSkinEnabled() && m_timeline->currentFrame() > 0) {
-        auto& prev = m_document->frame(m_timeline->currentFrame() - 1);
-        m_renderer->uploadOnionFrame(prev, m_timeline->onionSkinOpacity());
+    // Blend all visible layers for display; tools keep editing the active layer cel.
+    m_document->composite(frameIndex, scratch);
+    m_renderer->uploadComposite(scratch.data());
+
+    if (m_timeline->onionSkinEnabled() && frameIndex > 0) {
+        m_document->composite(frameIndex - 1, onionScratch);
+        m_renderer->uploadOnion(onionScratch.data(), false, m_timeline->onionSkinOpacity());
+    }
+
+    if (m_timeline->onionSkinNextEnabled() && frameIndex + 1 < m_document->frameCount()) {
+        m_document->composite(frameIndex + 1, onionScratch);
+        m_renderer->uploadOnion(onionScratch.data(), true, m_timeline->onionSkinOpacity());
     }
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -235,6 +246,20 @@ void CanvasPanel::render() {
         IM_COL32(150, 150, 150, 200),
         (std::to_string(static_cast<int>(m_zoom * 100)) + "%").c_str()
     );
+
+    // ── Layer status banner ─────────────────────────────────────────────────
+    {
+        const Layer& layer = m_document->activeLayerInfo();
+        if (!layer.editable()) {
+            const std::string banner = "Layer '" + layer.name + "' is " +
+                (layer.locked ? "locked" : "hidden") + " - unlock or show it in the Layers panel to draw";
+            dl->AddText({panelPos.x + 4, panelPos.y + 4}, IM_COL32(255, 190, 90, 230), banner.c_str());
+        }
+        else if (m_document->layerCount() > 1) {
+            const std::string banner = "Layer: " + layer.name;
+            dl->AddText({panelPos.x + 4, panelPos.y + 4}, IM_COL32(150, 150, 150, 200), banner.c_str());
+        }
+    }
 
     ImGui::End();
 }

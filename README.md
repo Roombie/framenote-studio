@@ -2,9 +2,14 @@
 
 **Flipnote’s soul. Aseprite’s precision.**
 
-Framenote Studio is a lightweight pixel animation editor inspired by Flipnote Studio and Aseprite. It focuses on quick frame-by-frame drawing, simple animation playback, onion skinning, palette-based pixel art, selection-aware editing, and export tools for small animations.
+Framenote Studio is a lightweight pixel animation editor inspired by Flipnote Studio and Aseprite. It focuses on quick frame-by-frame drawing, layers, simple animation playback, onion skinning, palette-based pixel art, selection-aware editing, and export tools for small animations.
 
-Current version: **v0.2.0**
+Current version: **v0.3.0**
+
+The codebase now includes a portable foundation split into headless core,
+application-command, and byte-format libraries. See
+[`docs/PORTABLE_FOUNDATION.md`](docs/PORTABLE_FOUNDATION.md) for the platform
+boundary used by desktop and the future WebAssembly frontend.
 
 ---
 
@@ -12,88 +17,99 @@ Current version: **v0.2.0**
 
 ### Drawing
 
-- Pencil tool
-- Eraser tool
-- Fill tool
-- Eyedropper tool
-- Line tool
-- Rectangle tool
-- Ellipse tool
-- Selection tool
-- Move tool
+- Pencil, Eraser, Fill, Eyedropper, Line, Rectangle, Ellipse, Selection, and Move tools
 - Adjustable brush size
 - Filled and outline shape drawing
-- Palette-based color selection
-- Primary and secondary color support
+- Palette-based color selection with primary and secondary colors
 - Transparent canvas support
 - Pixel-perfect drawing workflow
 - Selection-aware drawing, erasing, fill, line, rectangle, and ellipse behavior
 - Shape previews that match the final committed result
 - Delete / Backspace support for selected pixels or full-frame clearing
+- Eyedropper samples the blended image of all visible layers
+
+### Layers
+
+- Layers shared across every frame, one cel per layer per frame
+- Visibility, lock, and opacity per layer
+- Add, duplicate, delete, rename, drag reorder, merge down, and flatten
+- Locked or hidden layers refuse pixel edits and show a banner on the canvas
+- Structural layer edits are undoable
 
 ### Selection and movement
 
-- Rectangular selection tool
+- Rectangle, ellipse, lasso, and magic wand selection shapes
+- Magic wand tolerance and contiguous/global options
+- `Shift` adds, `Alt` (or right-drag) subtracts, `Shift+Alt` intersects
+- Deselect, Invert Selection, Select Layer Content, Grow, and Shrink
 - Marching ants selection outline
-- Floating selected-pixel movement
-- Full-canvas move tool behavior
-- Selection-aware pixel editing
-- Delete selected pixels while keeping the selection outline
-- Commit floating selection/canvas movement with Enter
-- Deselect/cancel selection with Escape
+- Floating selected-pixel movement and full-canvas move tool
+- Commit floating selection/canvas movement with Enter, cancel with Escape
 - Photoshop/Aseprite-like separation between selected-pixel movement and full-canvas movement
+
+### Transforms
+
+- Flip Horizontal, Flip Vertical, Rotate 90° CW/CCW, Rotate 180°
+- Applies to floating pixels, the selection, or the current layer frame
+- Sprite-wide flips and rotations across every frame and layer (90° rotations swap the canvas size)
+- All transforms are undoable
 
 ### Animation
 
-- Frame-by-frame timeline
-- Add, duplicate, and delete frames
-- Previous/next frame navigation
-- Playback preview
-- Adjustable FPS
-- Onion skinning
-- Per-document animation state
+- Frame-by-frame timeline with live composite thumbnails
+- Per-frame holds (display a frame for several ticks)
+- Add, insert before/after, duplicate, delete, and drag to reorder frames
+- Once, Loop, and Ping-Pong playback modes
+- Loop range markers for playing a sub-range
+- Previous/next frame onion skinning with adjustable opacity
+- Playback preview with adjustable FPS and total duration readout
+- Preview panel with an independent playback head, zoom, and speed
+
+### Palette
+
+- Swatch grid with multi-select, drag reorder, and drag-to-delete
+- Color picker, color edit boxes, and Color Lab ramp suggestions
+- Presets: Framenote Default, PICO-8, Sweetie 16, Endesga 32, Game Boy, 1-bit, Grayscale 8
+- Import and export: Framenote `.pal`, GIMP `.gpl`, JASC `.pal`, Paint.NET `.txt`, hex `.hex`
+- Palette from Sprite, Sort by Hue, Sort by Lightness, Remove Duplicates, Remove Unused Colors
+- Optional pixel remapping when a palette color is edited
+- Palette operations are undoable
 
 ### Documents
 
-- Multiple document tabs
-- Reorderable tabs, including the Home tab
-- Custom canvas size when creating a document
-- Canvas resize support
-- Per-document FPS
-- Native `.framenote` save/load format
-- Recent projects/home screen support
-- Recovery files UI
-- Drag-and-drop opening for compatible files
+- Multiple document tabs with reorderable tabs, including the Home tab
+- Custom canvas size when creating a document, canvas resize support
+- Per-document FPS, playback mode, and loop range
+- Native `.framenote` format (version 2) with forward-compatibility rules
+- Recent projects/home screen and recovery files UI
+- Drag-and-drop opening and command-line opening for compatible files
 
 ### Export
 
-- Export current frame as PNG
-- Export animation as PNG sequence
-- Export animation as GIF
-- Correct color conversion for exported images
-- Export respects visible canvas size after resizing
+- Export current frame as PNG, animation as PNG sequence, or animation as GIF
+- Exports flatten all visible layers
+- GIF export honors frame holds
+- Correct color conversion and visible-canvas cropping
 
-### UI
+### Workspace
 
-- Dark and light theme
-- Tool icons
-- Timeline controls
-- Palette panel
-- Canvas panning and zooming
-- Keyboard shortcuts
-- Per-tab undo/redo history
-- Modal dialog interaction blocking where needed
-- Theme-aware recent/recovery thumbnails
+- Dark and light theme, UI scale
+- Dockable panels: Tools, Palette, Layers, Preview, Timeline, Canvas
+- View → Panels toggles, View → Layout presets (Default, Animation, Painting), saved custom layouts
+- Edit → Preferences for theme, UI scale, thumbnail size, autosave interval, default document, and palette remapping
+- Settings and window layout persist in the user preferences folder
+- Per-tab undo/redo history with an adjustable memory budget (Edit → Undo Memory)
 
 ---
 
 ## Known issues / limitations
 
-- Native file dialogs are currently implemented for Windows.
-- macOS and Linux builds are planned, but cross-platform file dialog support still needs to be added.
-- Layer system is not yet implemented.
-- Advanced transform tools are not yet implemented.
-- The native `.framenote` format is still early and may change before v1.0.
+- Layer rename, visibility, lock, and opacity changes are not undoable (structural layer edits are).
+- Selection masks are not part of history; undo clears transient selections.
+- GIF export is limited to 256 colors and binary transparency; use PNG for partial alpha.
+- The macOS and Linux file dialogs and packaging were compiled and reviewed on Windows but have not yet been exercised on those platforms. Please report issues.
+- On Linux the file dialogs need `zenity` or `kdialog`; without them you can still drag and drop files onto the window or pass them on the command line.
+- v0.3.0 writes `.framenote` version 2, which v0.2.x builds cannot open.
 
 ---
 
@@ -102,20 +118,17 @@ Current version: **v0.2.0**
 ### Windows
 
 - Windows 10 or newer
-- Visual Studio 2022
+- Visual Studio 2022 or newer (tested with Visual Studio 2026)
 - CMake 3.20 or newer
-- SDL3 development package
+- SDL3 development package (tested with SDL 3.4.x), or `-DFRAMENOTE_FETCH_SDL3=ON`
 
 ### macOS / Linux
 
-The app is built with SDL3 and Dear ImGui, so the core code is designed to be portable. However, native file dialogs are currently Windows-only.
-
-You will need:
-
 - CMake 3.20 or newer
 - A C++17 compiler
-- SDL3 development files
+- SDL3 development files, or `-DFRAMENOTE_FETCH_SDL3=ON` to build SDL3 from source
 - Git, if using the dependency setup scripts
+- Linux file dialogs: `zenity` (GNOME) or `kdialog` (KDE)
 
 ---
 
@@ -127,8 +140,6 @@ You will need:
 git clone <your-repo-url>
 cd framenote-studio
 ```
-
----
 
 ### 2. Get third-party dependencies
 
@@ -144,9 +155,9 @@ On macOS / Linux:
 ./setup-deps.sh
 ```
 
-These scripts download the header/source dependencies used by the project, such as Dear ImGui, stb, nlohmann/json, and gif-h.
+These scripts download the header/source dependencies used by the project, such as Dear ImGui (docking branch), stb, nlohmann/json, and gif-h.
 
-SDL3 must still be installed separately or provided to CMake through `SDL3_DIR`.
+SDL3 must be installed separately, provided to CMake through `SDL3_DIR`, or built automatically with `-DFRAMENOTE_FETCH_SDL3=ON`.
 
 ---
 
@@ -183,22 +194,43 @@ cmake --build .\build --config Release
 
 ## Building on macOS / Linux
 
-Install SDL3 development files through your package manager, or provide `SDL3_DIR` manually when configuring CMake.
+Install SDL3 development files through your package manager, provide `SDL3_DIR`, or let CMake fetch SDL3:
 
 ```bash
 ./setup-deps.sh
 
-cmake -B build -S .
-cmake --build build
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DFRAMENOTE_FETCH_SDL3=ON
+cmake --build build --parallel
 ```
 
 Run the app:
 
 ```bash
-./build/bin/FramenoteStudio
+./build/bin/FramenoteStudio             # Linux
+open ./build/bin/FramenoteStudio.app    # macOS
 ```
 
-Note: native file dialogs are currently Windows-only, so some open/save dialog behavior may need a cross-platform backend before macOS/Linux builds are fully comfortable to use.
+---
+
+## Packaging
+
+Install rules and CPack configuration cover all three platforms:
+
+| Platform | Generator | Output |
+|---|---|---|
+| Windows | `ZIP` | Portable folder with `FramenoteStudio.exe`, `SDL3.dll`, and assets |
+| Linux | `TGZ`, `DEB` | `bin/FramenoteStudio`, assets under `share/framenote-studio`, `.desktop`, MIME type, and icon |
+| macOS | `DragNDrop` | `FramenoteStudio.app` bundle with `nibbit.icns` |
+
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DFRAMENOTE_FETCH_SDL3=ON
+cmake --build build --config Release --parallel
+cpack --config build/CPackConfig.cmake -C Release -B build/packages
+```
+
+`cmake --install build --prefix <dir>` works too. The GitHub Actions workflow in `.github/workflows/build.yml` builds, tests, and packages on Windows, Linux, and macOS and uploads the packages as artifacts.
+
+Files passed on the command line are opened at startup, so the Linux `.desktop` entry and Windows "Open with" both work.
 
 ---
 
@@ -218,9 +250,18 @@ Note: native file dialogs are currently Windows-only, so some open/save dialog b
 | New document | Ctrl + N |
 | Open document | Ctrl + O |
 | Save document | Ctrl + S |
+| Save document as | Ctrl + Shift + S |
 | Undo | Ctrl + Z |
-| Redo | Ctrl + Y |
+| Redo | Ctrl + Y or Ctrl + Shift + Z |
 | Canvas size | C |
+| New layer | Shift + N |
+| Merge layer down | Ctrl + E |
+| Select all | Ctrl + A |
+| Deselect | Ctrl + D |
+| Invert selection | Ctrl + Shift + I |
+| Add / subtract / intersect selection | Shift-drag / Alt-drag / Shift+Alt-drag |
+| Flip horizontal / vertical | Shift + H / Shift + V |
+| Rotate 90° CW / CCW | Shift + R / Shift + T |
 | Previous frame | Left Arrow |
 | Next frame | Right Arrow |
 | First frame | Shift + Left Arrow |
@@ -234,6 +275,7 @@ Note: native file dialogs are currently Windows-only, so some open/save dialog b
 | Zoom in / out | Mouse wheel or +/- |
 | Reset zoom | Ctrl + 0 |
 | Pan | Middle mouse drag or Space + left drag |
+| Move selection or canvas with any tool | Ctrl + drag |
 
 ---
 
@@ -241,33 +283,26 @@ Note: native file dialogs are currently Windows-only, so some open/save dialog b
 
 ```text
 framenote-studio/
+├── .github/workflows/      build.yml (Windows/Linux/macOS build, test, package)
 ├── assets/
 │   ├── icons/
-│   └── nibbit.ico
+│   ├── nibbit.ico          Windows icon
+│   └── nibbit.icns         macOS bundle icon
+├── packaging/linux/        .desktop, MIME type, icon
 │
-├── include/
-│   ├── core/
-│   ├── io/
-│   ├── renderer/
-│   ├── tools/
-│   └── ui/
+├── include/ and src/
+│   ├── core/               Document, Frame, Layer, Canvas (compositing), Timeline,
+│   │                       History, Palette, PaletteOps, Selection, Thumbnail, DocumentTab, Version
+│   ├── io/                 FileManager, FileDialog, PaletteIO, Settings, exporters, recovery
+│   ├── renderer/           CanvasRenderer
+│   ├── tools/              Tools, ToolManager, EditorActions, Transform
+│   └── ui/                 MainWindow, TabManager, panels (Canvas, Timeline, Layers, Preview,
+│                           Palette, Tools), Theme
 │
-├── src/
-│   ├── core/
-│   ├── io/
-│   ├── renderer/
-│   ├── tools/
-│   └── ui/
-│
-├── third_party/
-│   ├── gif-h/
-│   ├── imgui/
-│   ├── nlohmann/
-│   └── stb/
-│
+├── tests/                  CoreTests, EditorTests, check_exports.py
+├── third_party/            gif-h, imgui, nlohmann, stb (downloaded by setup scripts)
 ├── CMakeLists.txt
-├── setup-deps.bat
-├── setup-deps.sh
+├── setup-deps.bat / setup-deps.sh
 └── README.md
 ```
 
@@ -279,95 +314,50 @@ Framenote Studio is split into independent systems:
 
 ### `core/`
 
-Contains the document model, frames, canvas data, timeline state, palette data, tab state, and undo/redo history.
+Contains the document model, layers, cels, timeline state, palette data, selection masks, tab state, and undo/redo history. No SDL or ImGui dependencies.
 
-Important classes include:
-
-- `Document`
-- `Frame`
-- `Timeline`
-- `History`
-- `Palette`
-- `DocumentTab`
-- `Selection`
+- `Document` owns the layer list, one `Frame` (cel) per layer per animation frame, per-frame holds, playback mode, loop range, canvas size, and the palette. `frame(i)` returns the active layer's cel so tools edit one buffer; `composite(i)` blends all visible layers.
+- `Layer` holds name, visibility, lock, and opacity.
+- `Canvas` implements straight-alpha "over" compositing with layer opacity.
+- `History` records cel snapshots (with layer index), palette-only entries, and full structural entries.
+- `Timeline` drives playback with holds, Once/Loop/Ping-Pong modes, and loop ranges.
+- `Selection` is a pixel mask with rectangle, ellipse, polygon, and color-based selection plus boolean operations and morphology.
+- `PaletteOps` provides presets, extraction, sorting, de-duplication, usage flags, and color replacement.
 
 ### `tools/`
 
-Contains drawing and editing tools that operate on frame data.
-
-Current tools:
-
-- `PencilTool`
-- `EraserTool`
-- `FillTool`
-- `EyedropperTool`
-- `LineTool`
-- `RectangleTool`
-- `EllipseTool`
-- `SelectionTool`
-- `MoveTool`
-
-Shared tool helpers include:
-
-- `ShapeRasterizer`
-- `SelectionPixelClip`
-
-`SelectionPixelClip` centralizes selection-aware pixel editing so tools such as Pencil, Eraser, Fill, Line, Rectangle, and Ellipse can all respect the active selection consistently.
+Drawing and editing tools that operate on the active layer cel, `ToolManager` (tool state, selection shape, wand options), `EditorActions` (floating commits, transforms, selection commands), and `Transform` (pure pixel/region transforms).
 
 ### `renderer/`
 
-Handles canvas rendering through SDL3 and ImGui integration.
+`CanvasRenderer` owns the canvas, onion skin (previous and next), preview, and checkerboard textures.
 
 ### `ui/`
 
-Contains the application interface, including the main window, canvas panel, timeline panel, tools panel, palette panel, tab manager, theme handling, icon loading, home screen, recent projects UI, and recovery UI.
+Main window, menus, dialogs, tab manager with dock layouts, and the Canvas, Timeline, Layers, Preview, Palette, and Tools panels.
 
 ### `io/`
 
-Handles saving, loading, native file dialogs, PNG export, GIF export, and file/document operations.
-
----
-
-## Canvas panel architecture
-
-The canvas UI is split by responsibility to keep the editor maintainable as it grows:
-
-- `CanvasPanel.cpp` handles the high-level canvas render/input pipeline.
-- `CanvasPanelActions.cpp` handles editor actions such as floating commits, delete behavior, snapshots, and tool event creation.
-- `CanvasPanelInput.cpp` handles keyboard shortcuts, zoom, pan, cursor behavior, and tool input routing.
-- `CanvasPanelRender.cpp` handles canvas rendering helpers, floating pixels, marching ants, rubber-band selection, and shape previews.
-
-This keeps `CanvasPanel::render()` focused on the main flow:
-
-```text
-upload frame
-draw canvas base
-draw floating pixels
-draw selection overlays
-draw shape previews
-draw selection rubber band
-prepare canvas input region
-handle cursor
-handle shortcuts
-handle zoom/pan
-handle tool input
-draw zoom label
-```
+Saving/loading, native file dialogs, palette import/export, settings, PNG/GIF export, recent files, and recovery.
 
 ---
 
 ## File format
 
-Framenote Studio uses a custom `.framenote` format.
+Framenote Studio uses a custom `.framenote` JSON format, currently version 2:
 
-The current format stores:
+- `version`, `minReader`, `app`
+- `canvas` (width, height), `fps`, `playback` (mode, loopStart, loopEnd)
+- `palette` as `#RRGGBBAA` strings
+- `layers` (name, visible, locked, opacity) and `activeLayer`
+- `frames`, each with `hold` and `cels` (one Base64 PNG per layer, bottom first)
 
-- Canvas width and height
-- FPS
-- Palette colors
-- Frame pixel data encoded as PNG data inside the document structure
+Versioning rules:
 
-The format is still considered early and may change before v1.0.
+- A reader opens a file when `minReader` is at most the reader's format version.
+- Files with a newer `version` but a compatible `minReader` load in compatibility mode; unknown fields are ignored and a notice explains that saving rewrites the file as version 2.
+- Files whose `minReader` is too new are rejected with a message that names the app that wrote them.
+- Version 1 files (v0.2.x) load as a single layer.
 
 ---
 
@@ -375,80 +365,83 @@ The format is still considered early and may change before v1.0.
 
 ### Pixel format
 
-Internally, frame memory uses SDL-style ARGB8888 byte layout on little-endian systems, which appears in memory as BGRA.
+Internally, frame memory uses SDL-style ARGB8888 byte layout on little-endian systems, which appears in memory as BGRA. Exporters and the file format convert to RGBA.
 
-Exporters convert this internal format to RGBA before writing PNG or GIF output.
+### Compositing
 
-This prevents red/blue channel swapping during export and save/load round trips.
+Layers composite bottom to top with straight alpha and per-layer opacity. The canvas uploads the composite each frame; thumbnails sample composite pixels on demand, so no per-frame texture cache is needed.
 
 ### Canvas resizing
 
-Frames may keep a larger backing buffer after the visible canvas is resized smaller. Export and save logic should always respect the visible canvas size while using the backing buffer width as the row stride.
+Cels may keep a larger backing buffer after the visible canvas is resized smaller. Export and save logic always respect the visible canvas size while using the backing buffer width as the row stride.
 
-### Selection-aware editing
+### History
 
-Pixel-modifying tools use shared selection clipping logic so drawing, erasing, filling, and shape tools only modify selected pixels when a selection is active.
+Drawing entries store one cel (frame and layer). Structural entries store every cel, the layer list, holds, the active layer, and the palette. Palette-only entries store just the palette. An edit whose snapshot exceeds the memory budget clears history instead of leaving unsafe indices.
 
-Affected tools include:
+### Settings
 
-- Pencil
-- Eraser
-- Fill
-- Line
-- Rectangle
-- Ellipse
+`settings.json` and `imgui.ini` live in the SDL preferences directory (for example `%APPDATA%\Roombie\FramenoteStudio` on Windows). Delete them to reset the workspace.
 
-Selection, Move, and Eyedropper are handled differently because they do not use normal clipped pixel drawing:
+---
 
-- Selection creates and manipulates selected regions.
-- Move moves floating selection/canvas data.
-- Eyedropper reads pixel color without modifying pixels.
+## Tests
 
-### Shape previews
+```powershell
+cmake -S . -B build -DSDL3_DIR="C:/SDL3/cmake" -DBUILD_TESTING=ON
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
 
-Line, rectangle, and ellipse previews are rendered using the same selection-aware clipping rules as the final committed result.
+The editor tests use SDL's dummy video driver and a software renderer. The core suite can also be built without SDL3:
 
-This prevents previews from showing pixels outside the active selection when the committed drawing would be clipped.
+```bash
+cmake -S . -B build-core -DFRAMENOTE_BUILD_APP=OFF -DBUILD_TESTING=ON
+cmake --build build-core
+ctest --test-dir build-core --output-on-failure
+```
 
-### Playback shortcut
+For independent PNG/GIF decoding checks, install Pillow and run:
 
-Space is reserved for canvas panning with `Space + left drag`.
+```bash
+python tests/check_exports.py build/test-output
+```
 
-Playback uses `Enter`.
+See `ARCHITECTURE_REVIEW.md` for the structure audit and `tests/VALIDATION_RESULTS.txt` for captured results.
 
 ---
 
 ## Roadmap
 
-### v0.2.0
+### v0.2.0 / v0.2.1
 
-- [x] Tool icons
-- [x] Brush size control
-- [x] Basic palette editing
-- [x] More drawing tools
-- [x] Selection tool
-- [x] Move tool
-- [x] Line, rectangle, and ellipse tools
-- [x] Recent projects/home screen support
-- [x] Recovery files UI
-- [x] Drag-and-drop file opening
+- [x] Tool icons, brush size, palette editing, more drawing tools
+- [x] Selection and move tools, line/rectangle/ellipse tools
+- [x] Recent projects/home screen, recovery files, drag-and-drop opening
 - [x] Selection-aware drawing and shape previews
-- [x] CanvasPanel refactor by responsibility
-- [x] Improved save/load validation
-- [x] Better export options
+- [x] CanvasPanel refactor, improved save/load validation, better export options
+- [x] Live timeline thumbnails, undoable frame operations, bounded history
 
-### Future versions
+### v0.3.0
 
-- [ ] Layer system
-- [ ] Advanced transform tools
-- [ ] Cross-platform native file dialogs
-- [ ] macOS and Linux packaging
-- [ ] Timeline improvements
-- [ ] Animation preview improvements
-- [ ] Custom workspace/layout settings
-- [ ] More robust `.framenote` format versioning
-- [ ] More advanced selection modes
-- [ ] More advanced palette workflows
+- [x] Layer system
+- [x] Advanced transform tools
+- [x] Cross-platform native file dialogs
+- [x] macOS and Linux packaging
+- [x] Timeline improvements
+- [x] Animation preview improvements
+- [x] Custom workspace/layout settings
+- [x] More robust `.framenote` format versioning
+- [x] More advanced selection modes
+- [x] More advanced palette workflows
+
+### Ideas for later
+
+- [ ] Undo for layer property edits and selection masks
+- [ ] Free rotation and scaling of selections
+- [ ] Sprite sheet export and import
+- [ ] Compressed `.framenote` container
+- [ ] Per-tab tool state
 
 ---
 
@@ -462,19 +455,13 @@ cmake -B .\build -S . -DSDL3_DIR="C:\SDL3\cmake"
 cmake --build .\build --config Debug
 ```
 
-If the application compiles but does not open, make sure `SDL3.dll` exists beside the executable:
-
-```text
-build/bin/Debug/SDL3.dll
-```
-
-The CMake configuration copies `SDL3.dll` automatically on Windows after a successful build.
+If the application compiles but does not open, make sure `SDL3.dll` exists beside the executable. The CMake configuration copies it automatically on Windows when SDL3 is a shared library.
 
 ---
 
 ## License
 
-License information has not been finalized yet.
+MIT License. See `LICENSE`.
 
 ---
 
@@ -487,5 +474,7 @@ Framenote Studio uses:
 - stb
 - nlohmann/json
 - gif-h
+
+Built-in palettes: PICO-8 (Lexaloffle), Sweetie 16 (GrafxKid), Endesga 32 (Endesga).
 
 Mascot and visual identity: **Nibbit**

@@ -1,8 +1,11 @@
 ﻿#include "ui/TabManager.h"
 #include "ui/CanvasPanel.h"
 #include "ui/TimelinePanel.h"
+#include "tools/EditorActions.h"
 #include "ui/ToolsPanel.h"
 #include "ui/PalettePanel.h"
+#include "ui/LayersPanel.h"
+#include "ui/PreviewPanel.h"
 #include "ui/Theme.h"
 #include "ui/ModalUtils.h"
 #include "core/Selection.h"
@@ -23,12 +26,22 @@
 
 #include "io/FileDialog.h"
 #include "io/FileManager.h"
+#include "io/Settings.h"
 
 namespace Framenote {
 
 TabManager::TabManager(SDL_Renderer* renderer, ToolIcons* icons)
     : m_sdlRenderer(renderer), m_icons(icons)
 {}
+
+void TabManager::showNewDialog() {
+    const AppSettings& settings = Settings::instance().values();
+    m_showNewDialog = true;
+    m_newDocW   = settings.defaultCanvasW;
+    m_newDocH   = settings.defaultCanvasH;
+    m_newDocFps = settings.defaultFps;
+    strncpy(m_newDocName, "untitled", sizeof(m_newDocName));
+}
 
 static void drawRecentThumbnail(
     ImDrawList* dl,
@@ -281,47 +294,6 @@ static std::string fitTextMiddleEllipsis(const std::string& text, float maxWidth
     }
 
     return dots;
-}
-
-static void commitFloatingIfNeeded(DocumentTab& tab, ToolManager& toolManager) {
-    if (!tab.hasFloating)
-        return;
-
-    if (!tab.document || !tab.timeline)
-        return;
-
-    ToolEvent ce;
-    ce.selection = tab.selection.get();
-    ce.tab = &tab;
-
-    int frameIndex = tab.timeline->currentFrame();
-
-    if (tab.floatingSource == FloatingSource::Selection) {
-        auto* selectionTool = static_cast<SelectionTool*>(
-            toolManager.getTool(ToolType::Select)
-        );
-
-        if (selectionTool) {
-            selectionTool->commitFloat(
-                *tab.document,
-                frameIndex,
-                ce
-            );
-        }
-    }
-    else if (tab.floatingSource == FloatingSource::CanvasMove) {
-        auto* moveTool = static_cast<MoveTool*>(
-            toolManager.getTool(ToolType::Move)
-        );
-
-        if (moveTool) {
-            moveTool->commitFloat(
-                *tab.document,
-                frameIndex,
-                ce
-            );
-        }
-    }
 }
 
 static void showFileInFolder(const std::string& path) {
@@ -846,11 +818,7 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::BeginDisabled(isHomeModalActive());
 
     if (ImGui::Button("  New Document  ", {240, 40})) {
-        m_showNewDialog = true;
-        m_newDocW   = 128;
-        m_newDocH   = 128;
-        m_newDocFps = 8;
-        strncpy(m_newDocName, "untitled", sizeof(m_newDocName));
+        showNewDialog();
     }
 
     ImGui::EndDisabled();
@@ -1543,25 +1511,117 @@ void TabManager::renderHomeTab(ToolManager& toolManager) {
     ImGui::End();
 }
 
-void TabManager::setupDefaultDockLayout(ImGuiID dockspaceId) {
+const char* TabManager::builtinLayoutName(BuiltinLayout layout) {
+    switch (layout) {
+    case BuiltinLayout::Animation: return "Animation";
+    case BuiltinLayout::Painting:  return "Painting";
+    case BuiltinLayout::Default:
+    default:                       return "Default";
+    }
+}
+
+bool TabManager::builtinLayoutFromName(const std::string& name, BuiltinLayout& out) {
+    for (BuiltinLayout layout : {BuiltinLayout::Default, BuiltinLayout::Animation, BuiltinLayout::Painting}) {
+        if (name == builtinLayoutName(layout)) { out = layout; return true; }
+    }
+    return false;
+}
+
+void TabManager::requestBuiltinLayout(BuiltinLayout layout) {
+    m_hasPendingBuiltin = true;
+    m_pendingBuiltin = layout;
+    m_pendingCustomIni.clear();
+}
+
+void TabManager::requestCustomLayout(const std::string& iniText) {
+    m_hasPendingBuiltin = false;
+    m_pendingCustomIni = iniText;
+}
+
+std::string TabManager::captureLayoutIni() const {
+    size_t size = 0;
+    const char* data = ImGui::SaveIniSettingsToMemory(&size);
+    return data ? std::string(data, size) : std::string();
+}
+
+void TabManager::applyPendingLayout() {
+    if (m_hasPendingBuiltin) {
+        if (m_dockspaceId != 0) {
+            setupDockLayout(m_dockspaceId, m_pendingBuiltin);
+            m_dockInitialized = true;
+            m_hasPendingBuiltin = false;
+        }
+        return;
+    }
+
+    if (!m_pendingCustomIni.empty()) {
+        // Rebuilds window and dock settings before any window of this frame.
+        ImGui::LoadIniSettingsFromMemory(m_pendingCustomIni.c_str(), m_pendingCustomIni.size());
+        m_pendingCustomIni.clear();
+        m_dockInitialized = true;
+    }
+}
+
+void TabManager::setupDockLayout(ImGuiID dockspaceId, BuiltinLayout layout) {
     ImGui::DockBuilderRemoveNode(dockspaceId);
     ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->Size);
 
-    ImGuiID dockMain   = dockspaceId;
-    ImGuiID dockLeft   = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left,  0.14f, nullptr, &dockMain);
-    ImGuiID dockRight  = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.06f, nullptr, &dockMain);
-    ImGuiID dockBottom = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down,  0.22f, nullptr, &dockMain);
+    ImGuiID dockMain = dockspaceId;
 
-    ImGui::DockBuilderGetNode(dockLeft)->LocalFlags   |= ImGuiDockNodeFlags_AutoHideTabBar;
-    ImGui::DockBuilderGetNode(dockRight)->LocalFlags  |= ImGuiDockNodeFlags_AutoHideTabBar;
-    ImGui::DockBuilderGetNode(dockBottom)->LocalFlags |= ImGuiDockNodeFlags_AutoHideTabBar;
-    ImGui::DockBuilderGetNode(dockMain)->LocalFlags   |= ImGuiDockNodeFlags_AutoHideTabBar;
+    auto autoHide = [](ImGuiID node) {
+        if (ImGuiDockNode* n = ImGui::DockBuilderGetNode(node))
+            n->LocalFlags |= ImGuiDockNodeFlags_AutoHideTabBar;
+    };
 
-    ImGui::DockBuilderDockWindow("Palette",  dockLeft);
-    ImGui::DockBuilderDockWindow("Tools",    dockRight);
-    ImGui::DockBuilderDockWindow("Timeline", dockBottom);
-    ImGui::DockBuilderDockWindow("Canvas",   dockMain);
+    switch (layout) {
+    case BuiltinLayout::Animation: {
+        // Big preview on the right, tall timeline, palette and layers on the left.
+        ImGuiID dockLeft       = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left,  0.16f, nullptr, &dockMain);
+        ImGuiID dockRight      = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.28f, nullptr, &dockMain);
+        ImGuiID dockBottom     = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down,  0.30f, nullptr, &dockMain);
+        ImGuiID dockLeftBottom = ImGui::DockBuilderSplitNode(dockLeft, ImGuiDir_Down,  0.40f, nullptr, &dockLeft);
+        ImGuiID dockRightTop   = ImGui::DockBuilderSplitNode(dockRight, ImGuiDir_Up,   0.18f, nullptr, &dockRight);
+        autoHide(dockLeft); autoHide(dockLeftBottom); autoHide(dockRight); autoHide(dockRightTop);
+        autoHide(dockBottom); autoHide(dockMain);
+        ImGui::DockBuilderDockWindow("Palette",  dockLeft);
+        ImGui::DockBuilderDockWindow("Layers",   dockLeftBottom);
+        ImGui::DockBuilderDockWindow("Tools",    dockRightTop);
+        ImGui::DockBuilderDockWindow("Preview",  dockRight);
+        ImGui::DockBuilderDockWindow("Timeline", dockBottom);
+        ImGui::DockBuilderDockWindow("Canvas",   dockMain);
+        break;
+    }
+    case BuiltinLayout::Painting: {
+        // Maximum canvas: compact timeline, palette/layers/preview tabbed on the left.
+        ImGuiID dockLeft   = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left,  0.15f, nullptr, &dockMain);
+        ImGuiID dockRight  = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.06f, nullptr, &dockMain);
+        ImGuiID dockBottom = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down,  0.16f, nullptr, &dockMain);
+        autoHide(dockRight); autoHide(dockBottom); autoHide(dockMain);
+        ImGui::DockBuilderDockWindow("Palette",  dockLeft);
+        ImGui::DockBuilderDockWindow("Layers",   dockLeft);
+        ImGui::DockBuilderDockWindow("Preview",  dockLeft);
+        ImGui::DockBuilderDockWindow("Tools",    dockRight);
+        ImGui::DockBuilderDockWindow("Timeline", dockBottom);
+        ImGui::DockBuilderDockWindow("Canvas",   dockMain);
+        break;
+    }
+    case BuiltinLayout::Default:
+    default: {
+        ImGuiID dockLeft       = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left,  0.16f, nullptr, &dockMain);
+        ImGuiID dockRight      = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.06f, nullptr, &dockMain);
+        ImGuiID dockBottom     = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down,  0.22f, nullptr, &dockMain);
+        ImGuiID dockLeftBottom = ImGui::DockBuilderSplitNode(dockLeft, ImGuiDir_Down,  0.42f, nullptr, &dockLeft);
+        autoHide(dockLeft); autoHide(dockRight); autoHide(dockBottom); autoHide(dockMain);
+        ImGui::DockBuilderDockWindow("Palette",  dockLeft);
+        ImGui::DockBuilderDockWindow("Preview",  dockLeftBottom);
+        ImGui::DockBuilderDockWindow("Layers",   dockLeftBottom);
+        ImGui::DockBuilderDockWindow("Tools",    dockRight);
+        ImGui::DockBuilderDockWindow("Timeline", dockBottom);
+        ImGui::DockBuilderDockWindow("Canvas",   dockMain);
+        break;
+    }
+    }
 
     ImGui::DockBuilderFinish(dockspaceId);
 }
@@ -1586,36 +1646,54 @@ void TabManager::renderDocumentTab(DocumentTab& tab, ToolManager& toolManager) {
     ImGui::Begin("##DockHost", nullptr, hostFlags);
 
     ImGuiID dockspaceId = ImGui::GetID("MainDockSpace");
+    m_dockspaceId = dockspaceId;
     ImGui::DockSpace(dockspaceId, {0, 0}, ImGuiDockNodeFlags_None);
 
     if (!m_dockInitialized) {
-        setupDefaultDockLayout(dockspaceId);
+        // A layout restored from imgui.ini already split the dockspace node.
+        ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceId);
+        const bool restored = node && node->IsSplitNode();
+        if (!restored) {
+            BuiltinLayout layout = BuiltinLayout::Default;
+            builtinLayoutFromName(Settings::instance().values().activeLayout, layout);
+            setupDockLayout(dockspaceId, layout);
+        }
         m_dockInitialized = true;
     }
 
     ImGui::End();
 
+    AppSettings& settings = Settings::instance().values();
+
     ToolType toolBefore = toolManager.activeToolType();
 
-    ToolsPanel(&toolManager, m_icons).render();
+    if (settings.showTools)
+        ToolsPanel(&toolManager, m_icons).render(&settings.showTools);
 
     ToolType toolAfter = toolManager.activeToolType();
 
     if (toolAfter != toolBefore) {
-        commitFloatingIfNeeded(tab, toolManager);
+        commitFloatingPixels(tab, toolManager);
     }
 
-    PalettePanel(
-        tab.document.get(),
-        tab.paletteEditingSecondary,
-        tab.paletteSelection,
-        tab.paletteGestureActive,
-        tab.paletteGestureSelecting,
-        tab.paletteGestureStartedOnSelected,
-        tab.paletteGestureStartIndex
-    ).render();
+    if (settings.showPalette)
+        PalettePanel(&tab).render(&settings.showPalette);
 
-    TimelinePanel(tab.document.get(), tab.timeline.get(), m_icons).render();
+    if (settings.showLayers)
+        LayersPanel(&tab, [&]() {
+            commitFloatingPixels(tab, toolManager);
+        }).render(&settings.showLayers);
+
+    if (settings.showPreview)
+        PreviewPanel(&tab).render(&settings.showPreview);
+
+    if (settings.showTimeline) {
+        ImGui::BeginDisabled(tab.canvasStrokeActive || tab.ctrlDragActive);
+        TimelinePanel(&tab, m_icons, [&]() {
+            commitFloatingPixels(tab, toolManager);
+        }, static_cast<float>(settings.timelineThumbSize)).render(&settings.showTimeline);
+        ImGui::EndDisabled();
+    }
 
     CanvasPanel(
         tab.document.get(),
@@ -1651,13 +1729,14 @@ void TabManager::recordRecentFile(const std::string& path, const Document& doc) 
 }
 
 void TabManager::autosaveDirtyTabs(double nowSeconds) {
-    constexpr double AutosaveIntervalSeconds = 30.0;
+    const double AutosaveIntervalSeconds =
+        static_cast<double>(Settings::instance().values().autosaveSeconds);
 
     for (auto& tab : m_tabs) {
         if (!tab || !tab->document)
             continue;
 
-        if (!tab->document->isDirty())
+        if (!tab->document->isDirty() || tab->hasFloating || tab->canvasStrokeActive || tab->ctrlDragActive)
             continue;
 
         if (nowSeconds - tab->lastAutosaveTime < AutosaveIntervalSeconds)
@@ -1665,9 +1744,10 @@ void TabManager::autosaveDirtyTabs(double nowSeconds) {
 
         std::string err;
 
-        if (m_recoveryManager.autosave(*tab, err)) {
-            tab->lastAutosaveTime = nowSeconds;
-        }
+        // Rate-limit failures too, so a permission/full-disk error is not retried every UI frame.
+        tab->lastAutosaveTime = nowSeconds;
+        if (!m_recoveryManager.autosave(*tab, err) && !err.empty())
+            SDL_Log("Autosave failed: %s", err.c_str());
     }
 }
 
@@ -1700,8 +1780,6 @@ void TabManager::openDocument(
     tab->name     = name;
     tab->document = std::move(doc);
     tab->timeline = std::make_unique<Timeline>();
-    tab->timeline->setFrameCount(tab->document->frameCount());
-    tab->timeline->setFps(tab->document->fps());
     tab->history  = std::make_unique<History>();
     tab->renderer = std::make_unique<CanvasRenderer>(
         m_sdlRenderer,
@@ -1712,6 +1790,8 @@ void TabManager::openDocument(
         tab->document->canvasSize().width,
         tab->document->canvasSize().height
     );
+
+    tab->syncTimelineWithDocument();
 
     m_tabs.push_back(std::move(tab));
     m_activeIndex = static_cast<int>(m_tabs.size()) - 1;

@@ -107,6 +107,11 @@ ToolEvent CanvasPanel::makeToolEvent(
     e.brushSize = m_toolManager->brushSize();
     e.filled = m_toolManager->rectFilled();
     e.addToSelection = io.KeyShift;
+    e.altDown = io.KeyAlt;
+    e.selectionShape = m_toolManager->selectionShape();
+    e.wandTolerance = m_toolManager->wandTolerance();
+    e.wandContiguous = m_toolManager->wandContiguous();
+    e.layerEditable = m_document->activeLayerEditable();
     e.selection = m_selection;
     e.tab = m_tab;
 
@@ -114,16 +119,7 @@ ToolEvent CanvasPanel::makeToolEvent(
 }
 
 void CanvasPanel::pushCurrentFrameSnapshot() {
-    int fi = m_timeline->currentFrame();
-    auto& f = m_document->frame(fi);
-
-    Snapshot snap;
-    snap.frameIndex = fi;
-    snap.bufferWidth = f.bufferWidth();
-    snap.bufferHeight = f.bufferHeight();
-    snap.pixels = f.pixels();
-
-    m_history.push(std::move(snap));
+    m_history.push(History::captureCel(*m_document, m_timeline->currentFrame()));
 }
 
 void CanvasPanel::clearFloatingState() {
@@ -143,6 +139,9 @@ void CanvasPanel::clearFloatingState() {
 }
 
 void CanvasPanel::deleteSelectionOrFrame() {
+    if (!m_document->activeLayerEditable())
+        return;
+
     int fi = m_timeline->currentFrame();
     auto& frame = m_document->frame(fi);
 
@@ -171,13 +170,8 @@ void CanvasPanel::deleteSelectionOrFrame() {
     if (!hasSelection && !hasFloating && !frameHasPixels)
         return;
 
+    if (hasFloating) commitFloatIfNeeded();
     pushCurrentFrameSnapshot();
-
-    if (hasFloating) {
-        clearFloatingState();
-        m_document->markDirty();
-        return;
-    }
 
     if (hasSelection) {
         int sw = m_selection->width();

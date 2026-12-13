@@ -3,6 +3,7 @@
 
 #include "io/FileDialog.h"
 #include "io/GifExporter.h"
+#include "tools/EditorActions.h"
 #include "io/PngExporter.h"
 #include "io/ExportOptions.h"
 
@@ -267,6 +268,7 @@ void MainWindow::renderExportDialog() {
         ) / 2.0f;
 
         if (ImGui::Button("Export##go", {btnW, 0})) {
+            commitFloatingPixels(*tab, *m_toolManager);
             ImGui::CloseCurrentPopup();
 
             std::string err;

@@ -27,13 +27,7 @@ public:
     bool         hasUnsavedTabs() const;
     bool         isHomeActive() const { return m_activeIndex == -1; }
 
-    void showNewDialog() {
-        m_showNewDialog = true;
-        m_newDocW   = 128;
-        m_newDocH   = 128;
-        m_newDocFps = 8;
-        strncpy(m_newDocName, "untitled", sizeof(m_newDocName));
-    }
+    void showNewDialog();
     
     void recordRecentFile(const std::string& path, const Document& doc);
 
@@ -41,11 +35,23 @@ public:
     void clearRecoveryForActiveTab();
     void clearRecoveryForPath(const std::string& path);
 
+    // ── Workspace layouts ─────────────────────────────────────────────────
+    enum class BuiltinLayout { Default, Animation, Painting };
+    static const char* builtinLayoutName(BuiltinLayout layout);
+    static bool builtinLayoutFromName(const std::string& name, BuiltinLayout& out);
+
+    // Requests are applied at the start of the next frame, before any window
+    // is submitted, so docking can be rebuilt safely.
+    void requestBuiltinLayout(BuiltinLayout layout);
+    void requestCustomLayout(const std::string& iniText);
+    void applyPendingLayout();
+    std::string captureLayoutIni() const;
+
 private:
     void renderHomeTab(ToolManager& toolManager);
     void renderDocumentTab(DocumentTab& tab, ToolManager& toolManager);
     void renderTabBar();
-    void setupDefaultDockLayout(ImGuiID dockspaceId);
+    void setupDockLayout(ImGuiID dockspaceId, BuiltinLayout layout);
 
     SDL_Renderer*                             m_sdlRenderer;
     std::vector<std::unique_ptr<DocumentTab>> m_tabs;
@@ -54,7 +60,11 @@ private:
     int                                       m_draggingTab       = -1;
 
     bool m_showNewDialog   = false;
-    bool m_dockInitialized = false;  // true after first-run layout is built
+    bool m_dockInitialized = false;  // true once a saved or default layout is in place
+    ImGuiID m_dockspaceId  = 0;
+    bool m_hasPendingBuiltin = false;
+    BuiltinLayout m_pendingBuiltin = BuiltinLayout::Default;
+    std::string m_pendingCustomIni;
     int  m_newDocW         = 128;
     int  m_newDocH         = 128;
     int  m_newDocFps       = 8;

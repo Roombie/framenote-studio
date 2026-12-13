@@ -1,0 +1,90 @@
+Framenote Studio v0.3.0 validation - 2026-10-12
+Platform: Windows 10 (Windows-10-10.0.19045-SP0); Visual Studio 2026 (MSVC 14.51); SDL3 3.4.18; SDL dummy/software renderer for editor tests
+Debug and Release application builds: PASS (no warnings in project sources)
+CPack ZIP package (FramenoteStudio-0.3.0-Windows.zip): PASS
+MSVC syntax check of macOS/Linux FileDialog branches (FRAMENOTE_DIALOG_FORCE_POSIX): PASS
+
+Debug CTest suites
+Test project C:/framenote-studio/build
+    Start 1: CoreRegression
+1/2 Test #1: CoreRegression ...................   Passed    1.01 sec
+    Start 2: EditorRegression
+2/2 Test #2: EditorRegression .................   Passed   11.65 sec
+
+100% tests passed out of 2
+
+Total Test time (real) =  12.98 sec
+
+Release CTest suites
+Test project C:/framenote-studio/build
+    Start 1: CoreRegression
+1/2 Test #1: CoreRegression ...................   Passed    0.29 sec
+    Start 2: EditorRegression
+2/2 Test #2: EditorRegression .................   Passed    8.13 sec
+
+100% tests passed out of 2
+
+Total Test time (real) =   8.76 sec
+
+Debug core scenario results
+PASS save overwrite and Unicode path round-trip
+PASS failed replacement preserves target and removes temporary file
+PASS drawing history remains aligned across duplication and deletion
+PASS frame reordering is undoable
+PASS drawing redo captures only edited frame
+PASS resize undo/redo restores visible dimensions and backing buffer
+PASS history memory budget applies to undo and redo
+PASS oversized structural edit forms history barrier
+PASS empty history and malformed entries are safe
+PASS thumbnail respects aspect ratio, stride, transparency, and live edits
+PASS playback catches up and stops without looping
+PASS PNG scaling crops buffer and composites alpha
+PASS unsafe export dimensions and frame ranges are rejected
+PASS invalid native document and FPS are rejected
+PASS PNG sequence import uses natural frame numbering
+PASS corrupted Base64 suffix is rejected
+PASS GIF 60 FPS uses accurate cumulative delays
+PASS public frame APIs reject invalid dimensions and buffers
+PASS GIF fixture: orientation, alpha, animation disposal
+PASS alpha compositing blends straight alpha with layer opacity
+PASS layers composite bottom to top honoring visibility and opacity
+PASS layer structure edits keep cels aligned and are undoable
+PASS flatten keeps visible layers only
+PASS drawing snapshots restore the layer they were taken from
+PASS palette-only history entries restore colors without copying pixels
+PASS frame holds, insert, loop range, and playback mode persist
+PASS format version 1 files load as one layer
+PASS newer format versions are gated by minReader
+PASS timeline honors holds, loop range, and ping-pong
+PASS GIF export honors frame holds
+PASS exports flatten layers
+PASS canvas resize grows every cel
+PASS pixel transforms flip and rotate buffers
+PASS region transforms keep selected pixels centered and move the mask
+PASS selection boolean ops, morphology, ellipse, polygon, and wand
+PASS palette formats round-trip and auto-detect
+PASS palette presets, extraction, sorting, duplicates, usage, and replace
+37 passed, 0 failed
+
+Debug editor scenario results
+PASS Move tool uses backing stride after shrinking
+PASS transforms apply to cel, selection, float, and whole sprite
+PASS selection tool shapes and modifiers combine
+PASS Selection tool uses backing stride and commits to original frame
+PASS UI Ctrl+Shift+Z performs redo without undo
+PASS Ellipse shortcut does not toggle onion skin
+PASS Undo restores structural frame count and focus
+PASS resize undo/redo synchronizes selection and renderer dimensions
+PASS Ctrl-drag persists across recreated canvas panels
+PASS deleting final timeline cell is safe and undoable
+PASS settings round-trip and clamp
+PASS built-in and custom layouts re-dock the panels
+PASS frame thumbnails render both themes
+13 passed, 0 failed
+
+Independent image-decoder checks (Pillow 12.3)
+PASS independent PNG/GIF decode: colors, orientation, alpha, disposal, loop, scale
+PASS 60 FPS GIF cumulative timing: 60 frames, 1000 ms
+PASS GIF frame holds: 100 ms + 300 ms at 10 FPS
+
+Not executed here: macOS/Linux runtime (file dialogs, bundle fix-up, DEB/DMG generation); see the GitHub Actions workflow.

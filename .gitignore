@@ -51,3 +51,5 @@ captures/
 # OS files
 .DS_Store
 Thumbs.db
+# Extra CMake build folders
+build-*/

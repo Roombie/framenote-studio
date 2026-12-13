@@ -59,27 +59,8 @@ void commitExistingFloatingSelection(Document& doc, int frameIndex, const ToolEv
         int deltaX = e.tab->floatOffsetX - e.tab->floatStartX;
         int deltaY = e.tab->floatOffsetY - e.tab->floatStartY;
 
-        if (deltaX != 0 || deltaY != 0) {
-            int sw = e.selection->width();
-            int sh = e.selection->height();
-
-            Selection translated(sw, sh);
-
-            for (int y = 0; y < sh; ++y) {
-                for (int x = 0; x < sw; ++x) {
-                    if (!e.selection->isSelected(x, y))
-                        continue;
-
-                    int nx = x + deltaX;
-                    int ny = y + deltaY;
-
-                    if (nx >= 0 && ny >= 0 && nx < sw && ny < sh)
-                        translated.setRect(nx, ny, 1, 1);
-                }
-            }
-
-            *e.selection = std::move(translated);
-        }
+        if (deltaX != 0 || deltaY != 0)
+            *e.selection = e.selection->translated(deltaX, deltaY);
     }
 
     e.tab->hasFloating = false;
@@ -142,7 +123,7 @@ void MoveTool::liftFloat(Document& doc, int frameIndex, const ToolEvent& e) {
             int cx = px;
             int cy = py;
 
-            size_t srcIdx = static_cast<size_t>((cy * cw + cx) * 4);
+            size_t srcIdx = static_cast<size_t>((cy * frame.bufferWidth() + cx) * 4);
             size_t dstIdx = static_cast<size_t>((py * bounds.w + px) * 4);
 
             e.tab->floatPixels[dstIdx + 0] = src[srcIdx + 0];
@@ -207,27 +188,8 @@ void MoveTool::stampFloat(Document& doc, int frameIndex, const ToolEvent& e) {
 
     // Keep the selection, but move its mask with the whole-canvas movement.
     if (e.selection && !e.selection->isEmpty() && e.tab->floatCanvasErased) {
-        if (deltaX != 0 || deltaY != 0) {
-            int sw = e.selection->width();
-            int sh = e.selection->height();
-
-            Selection translated(sw, sh);
-
-            for (int y = 0; y < sh; ++y) {
-                for (int x = 0; x < sw; ++x) {
-                    if (!e.selection->isSelected(x, y))
-                        continue;
-
-                    int nx = x + deltaX;
-                    int ny = y + deltaY;
-
-                    if (nx >= 0 && ny >= 0 && nx < sw && ny < sh)
-                        translated.setRect(nx, ny, 1, 1);
-                }
-            }
-
-            *e.selection = std::move(translated);
-        }
+        if (deltaX != 0 || deltaY != 0)
+            *e.selection = e.selection->translated(deltaX, deltaY);
     }
 
     e.tab->hasFloating = false;

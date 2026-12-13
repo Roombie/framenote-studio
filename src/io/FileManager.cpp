@@ -1,12 +1,21 @@
 #include "io/FileManager.h"
+#include "io/AtomicFile.h"
+#include "io/ProjectLimits.h"
 #include "core/Frame.h"
+#include "core/Layer.h"
+#include "core/Version.h"
 
 #include <cstring>
+#include <limits>
 #include <filesystem>
 #include <cctype>
 
 #include <nlohmann/json.hpp>
 
+#if defined(_WIN32)
+#define STBI_WINDOWS_UTF8
+#define STBIW_WINDOWS_UTF8
+#endif
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
@@ -100,10 +109,16 @@ static std::vector<uint8_t> encodePNG(const Frame& frame) {
     return out;
 }
 
-static bool decodePNG(const std::vector<uint8_t>& pngData, Frame& outFrame) {
+static bool decodePNG(const std::vector<uint8_t>& pngData, Frame& outFrame,
+                      int maximumWidth = 8192, int maximumHeight = 8192) {
     int w = 0;
     int h = 0;
     int channels = 0;
+
+    if (pngData.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+        !stbi_info_from_memory(pngData.data(), static_cast<int>(pngData.size()), &w, &h, &channels) ||
+        w <= 0 || h <= 0 || w > maximumWidth || h > maximumHeight)
+        return false;
 
     uint8_t* data = stbi_load_from_memory(
         pngData.data(),
@@ -137,7 +152,7 @@ static const char B64_CHARS[] =
 static std::string base64Encode(const std::vector<uint8_t>& in) {
     std::string out;
 
-    int val = 0;
+    uint32_t val = 0;
     int valb = -6;
 
     for (uint8_t c : in) {
@@ -162,6 +177,15 @@ static std::string base64Encode(const std::vector<uint8_t>& in) {
 }
 
 static std::vector<uint8_t> base64Decode(const std::string& in) {
+    if (in.empty() || in.size() % 4 != 0) return {};
+    size_t contentEnd = in.size();
+    while (contentEnd > 0 && in[contentEnd - 1] == '=') --contentEnd;
+    if (in.size() - contentEnd > 2) return {};
+    for (size_t i = 0; i < contentEnd; ++i) {
+        unsigned char c = static_cast<unsigned char>(in[i]);
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '+' || c == '/')) return {};
+    }
     std::vector<int> table(256, -1);
 
     for (int i = 0; i < 64; ++i) {
@@ -170,7 +194,7 @@ static std::vector<uint8_t> base64Decode(const std::string& in) {
 
     std::vector<uint8_t> out;
 
-    int val = 0;
+    uint32_t val = 0;
     int valb = -8;
 
     for (uint8_t c : in) {
@@ -221,22 +245,61 @@ static bool readHexColor(const std::string& hex, Color& outColor) {
     return true;
 }
 
+static const char* playbackModeName(PlaybackMode mode) {
+    switch (mode) {
+    case PlaybackMode::Once:     return "once";
+    case PlaybackMode::PingPong: return "pingpong";
+    case PlaybackMode::Loop:
+    default:                     return "loop";
+    }
+}
+
+static bool parsePlaybackMode(const std::string& name, PlaybackMode& out) {
+    if (name == "once")     { out = PlaybackMode::Once;     return true; }
+    if (name == "loop")     { out = PlaybackMode::Loop;     return true; }
+    if (name == "pingpong") { out = PlaybackMode::PingPong; return true; }
+    return false;
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
-bool FileManager::save(const Document& doc,
-                       const std::string& path,
-                       std::string& outError) {
-    if (path.empty()) {
-        outError = "No output path provided.";
+bool FileManager::serialize(const Document& doc, Bytes& outData, std::string& outError) {
+    outData.clear();
+    try {
+    if (doc.frameCount() <= 0 || static_cast<std::size_t>(doc.frameCount()) > ProjectLimits::MAX_FRAMES ||
+        doc.layerCount() <= 0 || static_cast<std::size_t>(doc.layerCount()) > ProjectLimits::MAX_LAYERS ||
+        static_cast<std::size_t>(doc.palette().size()) > ProjectLimits::MAX_PALETTE_COLORS) {
+        outError = "Document structure exceeds the safe project limits";
         return false;
     }
-
+    const std::uint64_t pixelBytes = static_cast<std::uint64_t>(doc.canvasSize().width) *
+                                     static_cast<std::uint64_t>(doc.canvasSize().height) * 4ull *
+                                     static_cast<std::uint64_t>(doc.frameCount()) *
+                                     static_cast<std::uint64_t>(doc.layerCount());
+    if (pixelBytes > ProjectLimits::MAX_TOTAL_PIXEL_BYTES) {
+        outError = "Document pixels exceed the safe project memory budget";
+        return false;
+    }
+    for (int l = 0; l < doc.layerCount(); ++l) {
+        if (doc.layer(l).name.size() > ProjectLimits::MAX_LAYER_NAME_BYTES) {
+            outError = "Layer name exceeds the safe project limit";
+            return false;
+        }
+    }
     json j;
 
     j["version"]          = FORMAT_VERSION;
+    j["minReader"]        = MIN_READER_VERSION;
+    j["app"]              = FRAMENOTE_APP_TITLE;
     j["canvas"]["width"]  = doc.canvasSize().width;
     j["canvas"]["height"] = doc.canvasSize().height;
     j["fps"]              = doc.fps();
+
+    json playback;
+    playback["mode"]      = playbackModeName(doc.playbackMode());
+    playback["loopStart"] = doc.loopStart();
+    playback["loopEnd"]   = doc.loopEnd();
+    j["playback"]         = playback;
 
     // Palette
     json palette = json::array();
@@ -261,71 +324,128 @@ bool FileManager::save(const Document& doc,
 
     j["palette"] = palette;
 
-    // Frames — each encoded as base64 PNG
+    // Layers (bottom first)
+    json layers = json::array();
+
+    for (int l = 0; l < doc.layerCount(); ++l) {
+        const Layer& info = doc.layer(l);
+
+        layers.push_back({
+            {"name",    info.name},
+            {"visible", info.visible},
+            {"locked",  info.locked},
+            {"opacity", static_cast<int>(info.opacity)}
+        });
+    }
+
+    j["layers"]      = layers;
+    j["activeLayer"] = doc.activeLayer();
+
+    // Frames — each cel encoded as base64 PNG, in layer order
     json frames = json::array();
 
     for (int i = 0; i < doc.frameCount(); ++i) {
-        auto png = encodePNG(doc.frame(i));
+        json cels = json::array();
 
-        if (png.empty()) {
-            outError = "Failed to encode frame " + std::to_string(i) + " as PNG";
-            return false;
+        for (int l = 0; l < doc.layerCount(); ++l) {
+            auto png = encodePNG(doc.cel(i, l));
+
+            if (png.empty()) {
+                outError = "Failed to encode frame " + std::to_string(i) +
+                           " layer " + std::to_string(l) + " as PNG";
+                return false;
+            }
+
+            cels.push_back({{"pixels", base64Encode(png)}});
         }
 
         frames.push_back({
-            {"pixels", base64Encode(png)}
+            {"hold", doc.frameHold(i)},
+            {"cels", cels}
         });
     }
 
     j["frames"] = frames;
 
-    // Atomic save: write to a temp file first, then rename.
-    // This ensures a failed write never corrupts the existing file.
-    std::string tmpPath = path + ".tmp";
-
-    {
-        std::ofstream tmp(tmpPath, std::ios::binary | std::ios::trunc);
-
-        if (!tmp.is_open()) {
-            outError = "Cannot open temp file for writing: " + tmpPath;
-            return false;
-        }
-
-        tmp << j.dump(2);
-
-        if (!tmp.good()) {
-            tmp.close();
-            std::remove(tmpPath.c_str());
-
-            outError = "Failed while writing file: " + tmpPath;
-            return false;
-        }
+    std::string encoded = j.dump(2);
+    if (encoded.size() > ProjectLimits::MAX_PROJECT_BYTES) {
+        outError = "Project is too large to serialize safely";
+        return false;
     }
+    outData.assign(encoded.begin(), encoded.end());
+    return true;
+    } catch (const std::exception& e) {
+        outError = std::string("Failed to serialize project: ") + e.what();
+        return false;
+    }
+}
 
-    // Replace the target file atomically.
-    if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
-        std::remove(tmpPath.c_str());
+bool FileManager::save(const Document& doc,
+                       const std::string& path,
+                       std::string& outError) {
+    if (path.empty()) {
+        outError = "No output path provided.";
+        return false;
+    }
+    Bytes data;
+    if (!serialize(doc, data, outError)) return false;
+    return writeAtomicText(path,
+                           std::string(reinterpret_cast<const char*>(data.data()), data.size()),
+                           outError);
+}
 
-        outError = "Failed to finalize save (rename failed): " + path;
+static bool decodeCelInto(const json& celJson, Frame& cel, int w, int h, std::string& outError) {
+    if (!celJson.is_object() ||
+        !celJson.contains("pixels") ||
+        !celJson["pixels"].is_string()) {
+        outError = "Invalid .framenote file: cel is missing pixel data";
         return false;
     }
 
+    const auto& encoded = celJson["pixels"].get_ref<const std::string&>();
+    if (encoded.size() > ProjectLimits::MAX_EMBEDDED_CEL_BYTES * 4 / 3 + 4) {
+        outError = "Invalid .framenote file: embedded cel data is too large";
+        return false;
+    }
+    auto pngData = base64Decode(encoded);
+
+    if (pngData.empty()) {
+        outError = "Invalid .framenote file: empty cel PNG data";
+        return false;
+    }
+
+    if (!decodePNG(pngData, cel, w, h)) {
+        outError = "Failed to decode cel PNG data";
+        return false;
+    }
+
+    // The document canvas size is authoritative.
+    // If the decoded PNG buffer is smaller, expand it so drawing still works.
+    cel.expandBuffer(w, h);
+    cel.setVisibleSize(w, h);
     return true;
 }
 
-std::unique_ptr<Document> FileManager::load(const std::string& path,
-                                            std::string& outError) {
-    std::ifstream file(path, std::ios::binary);
+std::unique_ptr<Document> FileManager::deserialize(const Bytes& data,
+                                                   std::string& outError,
+                                                   std::string* outWarning,
+                                                   DocumentOrigin origin) {
+    if (outWarning)
+        outWarning->clear();
 
-    if (!file.is_open()) {
-        outError = "Cannot open file: " + path;
+    if (data.empty()) {
+        outError = "Cannot open an empty project";
+        return nullptr;
+    }
+    if (data.size() > ProjectLimits::MAX_PROJECT_BYTES) {
+        outError = "Project file exceeds the safe size limit";
         return nullptr;
     }
 
     json j;
 
     try {
-        j = json::parse(file);
+        j = json::parse(data.begin(), data.end());
     }
     catch (const json::exception& e) {
         outError = std::string("JSON parse error: ") + e.what();
@@ -350,9 +470,39 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
             fileVersion = j["version"].get<int>();
         }
 
-        if (fileVersion < 1 || fileVersion > FORMAT_VERSION) {
-            outError = "Unsupported .framenote format version";
+        int minReader = fileVersion;
+
+        if (j.contains("minReader")) {
+            if (!j["minReader"].is_number_integer()) {
+                outError = "Invalid .framenote file: minReader must be an integer";
+                return nullptr;
+            }
+
+            minReader = j["minReader"].get<int>();
+        }
+
+        if (fileVersion < OLDEST_SUPPORTED_VERSION) {
+            outError = "Unsupported .framenote format version " + std::to_string(fileVersion) +
+                       " (oldest supported is " + std::to_string(OLDEST_SUPPORTED_VERSION) + ")";
             return nullptr;
+        }
+
+        if (minReader > FORMAT_VERSION) {
+            std::string app = j.value("app", std::string());
+
+            outError = "This project was saved in .framenote format version " +
+                       std::to_string(fileVersion) + (app.empty() ? "" : " by " + app) +
+                       ", which needs a newer Framenote Studio (this build reads up to version " +
+                       std::to_string(FORMAT_VERSION) + "). Please update the application.";
+            return nullptr;
+        }
+
+        if (fileVersion > FORMAT_VERSION && outWarning) {
+            *outWarning = "This project uses .framenote format version " +
+                          std::to_string(fileVersion) + ", newer than this build's version " +
+                          std::to_string(FORMAT_VERSION) +
+                          ". It was opened in compatibility mode: unknown settings were ignored and "
+                          "saving will rewrite it as version " + std::to_string(FORMAT_VERSION) + ".";
         }
 
         // Canvas validation
@@ -375,6 +525,13 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
             return nullptr;
         }
 
+        const std::uint64_t canvasPixels = static_cast<std::uint64_t>(w) *
+                                           static_cast<std::uint64_t>(h);
+        if (canvasPixels * 4ull > ProjectLimits::MAX_TOTAL_PIXEL_BYTES) {
+            outError = "Invalid .framenote file: canvas exceeds the memory budget";
+            return nullptr;
+        }
+
         auto doc = std::make_unique<Document>(w, h);
 
         // FPS validation
@@ -383,11 +540,14 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
                 outError = "Invalid .framenote file: fps must be an integer";
                 return nullptr;
             }
+
             int fps = j["fps"].get<int>();
-            if (fps < 1 || fps > 120) {
-                outError = "Invalid .framenote file: fps out of range (1-120)";
+
+            if (fps < 1 || fps > 60) {
+                outError = "Invalid .framenote file: fps out of range (1-60)";
                 return nullptr;
             }
+
             doc->setFps(fps);
         }
 
@@ -395,6 +555,11 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
         if (j.contains("palette")) {
             if (!j["palette"].is_array()) {
                 outError = "Invalid .framenote file: palette must be an array";
+                return nullptr;
+            }
+
+            if (j["palette"].size() > ProjectLimits::MAX_PALETTE_COLORS) {
+                outError = "Invalid .framenote file: palette has too many colors";
                 return nullptr;
             }
 
@@ -421,43 +586,207 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
             outError = "Invalid .framenote file: frames must be an array";
             return nullptr;
         }
+        if (j["frames"].size() > ProjectLimits::MAX_FRAMES) {
+            outError = "Invalid .framenote file: too many frames";
+            return nullptr;
+        }
+
+        // Layers. Version 1 files have exactly one implicit layer.
+        std::vector<Layer> layers;
+
+        if (j.contains("layers")) {
+            if (!j["layers"].is_array()) {
+                outError = "Invalid .framenote file: layers must be an array";
+                return nullptr;
+            }
+
+            if (j["layers"].size() > ProjectLimits::MAX_LAYERS) {
+                outError = "Invalid .framenote file: too many layers";
+                return nullptr;
+            }
+
+            for (const auto& lj : j["layers"]) {
+                if (!lj.is_object()) {
+                    outError = "Invalid .framenote file: layer must be an object";
+                    return nullptr;
+                }
+
+                Layer info;
+                info.name = lj.value("name", defaultLayerName(static_cast<int>(layers.size())));
+                if (info.name.size() > ProjectLimits::MAX_LAYER_NAME_BYTES) {
+                    outError = "Invalid .framenote file: layer name is too long";
+                    return nullptr;
+                }
+
+                if (lj.contains("visible")) {
+                    if (!lj["visible"].is_boolean()) {
+                        outError = "Invalid .framenote file: layer visible must be a boolean";
+                        return nullptr;
+                    }
+                    info.visible = lj["visible"].get<bool>();
+                }
+
+                if (lj.contains("locked")) {
+                    if (!lj["locked"].is_boolean()) {
+                        outError = "Invalid .framenote file: layer locked must be a boolean";
+                        return nullptr;
+                    }
+                    info.locked = lj["locked"].get<bool>();
+                }
+
+                if (lj.contains("opacity")) {
+                    int opacity = 0;
+
+                    if (!readInt(lj, "opacity", opacity) || opacity < 0 || opacity > 255) {
+                        outError = "Invalid .framenote file: layer opacity must be 0-255";
+                        return nullptr;
+                    }
+
+                    info.opacity = static_cast<uint8_t>(opacity);
+                }
+
+                layers.push_back(info);
+            }
+
+            if (layers.empty()) {
+                outError = "Invalid .framenote file: layers array is empty";
+                return nullptr;
+            }
+        }
+
+        std::vector<std::unique_ptr<Frame>> cels;
+        std::vector<int> holds;
+
+        const std::uint64_t minimumLayerCount = layers.empty() ? 1ull :
+                                                static_cast<std::uint64_t>(layers.size());
+        const std::uint64_t minimumCelCount = static_cast<std::uint64_t>(j["frames"].size()) *
+                                              minimumLayerCount;
+        if (minimumCelCount > 0 && canvasPixels >
+            ProjectLimits::MAX_TOTAL_PIXEL_BYTES / 4ull / minimumCelCount) {
+            outError = "Invalid .framenote file: decoded project exceeds the memory budget";
+            return nullptr;
+        }
 
         for (const auto& fj : j["frames"]) {
-            if (!fj.is_object() ||
-                !fj.contains("pixels") ||
-                !fj["pixels"].is_string()) {
-                outError = "Invalid .framenote file: frame is missing pixel data";
+            if (!fj.is_object()) {
+                outError = "Invalid .framenote file: frame must be an object";
                 return nullptr;
             }
 
-            int idx = doc->addFrame();
+            int hold = 1;
 
-            auto pngData = base64Decode(fj["pixels"].get<std::string>());
-
-            if (pngData.empty()) {
-                outError = "Invalid .framenote file: empty frame PNG data";
-                return nullptr;
+            if (fj.contains("hold")) {
+                if (!readInt(fj, "hold", hold) || hold < 1 || hold > Document::MAX_HOLD) {
+                    outError = "Invalid .framenote file: frame hold out of range (1-" +
+                               std::to_string(Document::MAX_HOLD) + ")";
+                    return nullptr;
+                }
             }
 
-            Frame& loadedFrame = doc->frame(idx);
+            if (fj.contains("cels")) {
+                if (!fj["cels"].is_array() || fj["cels"].empty()) {
+                    outError = "Invalid .framenote file: frame cels must be a non-empty array";
+                    return nullptr;
+                }
 
-            if (!decodePNG(pngData, loadedFrame)) {
-                outError = "Failed to decode frame PNG data";
-                return nullptr;
+                if (layers.empty()) {
+                    // No layer list: infer one default layer per cel of the first frame.
+                    for (size_t l = 0; l < fj["cels"].size(); ++l)
+                        layers.push_back(Layer{defaultLayerName(static_cast<int>(l))});
+                }
+
+                if (layers.size() > ProjectLimits::MAX_LAYERS) {
+                    outError = "Invalid .framenote file: too many inferred layers";
+                    return nullptr;
+                }
+
+                const std::uint64_t celCount = static_cast<std::uint64_t>(j["frames"].size()) *
+                                               static_cast<std::uint64_t>(layers.size());
+                if (celCount > 0 && canvasPixels >
+                    ProjectLimits::MAX_TOTAL_PIXEL_BYTES / 4ull / celCount) {
+                    outError = "Invalid .framenote file: decoded project exceeds the memory budget";
+                    return nullptr;
+                }
+
+                if (fj["cels"].size() != layers.size()) {
+                    outError = "Invalid .framenote file: frame cel count does not match layer count";
+                    return nullptr;
+                }
+
+                for (const auto& cj : fj["cels"]) {
+                    auto cel = std::make_unique<Frame>(w, h);
+
+                    if (!decodeCelInto(cj, *cel, w, h, outError))
+                        return nullptr;
+
+                    cels.push_back(std::move(cel));
+                }
+            }
+            else {
+                // Version 1 single-layer frame.
+                if (layers.empty())
+                    layers.push_back(Layer{defaultLayerName(0)});
+
+                if (layers.size() != 1) {
+                    outError = "Invalid .framenote file: single-cel frame in a multi-layer document";
+                    return nullptr;
+                }
+
+                auto cel = std::make_unique<Frame>(w, h);
+
+                if (!decodeCelInto(fj, *cel, w, h, outError))
+                    return nullptr;
+
+                cels.push_back(std::move(cel));
             }
 
-            // The document canvas size is authoritative.
-            // If the decoded PNG buffer is smaller, expand it so drawing still works.
-            loadedFrame.expandBuffer(w, h);
-            loadedFrame.setVisibleSize(w, h);
+            holds.push_back(hold);
         }
 
         // Always guarantee at least one frame.
-        if (doc->frameCount() == 0) {
-            doc->addFrame();
+        if (holds.empty()) {
+            if (layers.empty())
+                layers.push_back(Layer{defaultLayerName(0)});
+
+            for (size_t l = 0; l < layers.size(); ++l)
+                cels.push_back(std::make_unique<Frame>(w, h));
+
+            holds.push_back(1);
         }
 
-        doc->setFilePath(path);
+        doc->restoreStructure(std::move(cels), std::move(layers), std::move(holds), w, h);
+
+        if (j.contains("activeLayer")) {
+            int active = 0;
+
+            if (readInt(j, "activeLayer", active))
+                doc->setActiveLayer(active);
+        }
+
+        if (j.contains("playback") && j["playback"].is_object()) {
+            const json& pj = j["playback"];
+
+            if (pj.contains("mode") && pj["mode"].is_string()) {
+                PlaybackMode mode = PlaybackMode::Loop;
+
+                if (!parsePlaybackMode(pj["mode"].get<std::string>(), mode)) {
+                    outError = "Invalid .framenote file: unknown playback mode";
+                    return nullptr;
+                }
+
+                doc->setPlaybackMode(mode);
+            }
+
+            int loopStart = -1;
+            int loopEnd = -1;
+
+            if (readInt(pj, "loopStart", loopStart) && readInt(pj, "loopEnd", loopEnd)) {
+                if (loopStart >= 0 && loopEnd >= 0)
+                    doc->setLoopRange(loopStart, loopEnd);
+            }
+        }
+
+        doc->setOrigin(std::move(origin));
         doc->clearDirty();
 
         return doc;
@@ -472,6 +801,28 @@ std::unique_ptr<Document> FileManager::load(const std::string& path,
     }
 }
 
+std::unique_ptr<Document> FileManager::load(const std::string& path,
+                                            std::string& outError,
+                                            std::string* outWarning) {
+    std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        outError = "Cannot open file: " + path;
+        return nullptr;
+    }
+    const std::streamoff length = file.tellg();
+    if (length <= 0 || static_cast<std::uint64_t>(length) > ProjectLimits::MAX_PROJECT_BYTES) {
+        outError = "Project file is empty or exceeds the safe size limit";
+        return nullptr;
+    }
+    file.seekg(0, std::ios::beg);
+    Bytes data(static_cast<std::size_t>(length));
+    if (!file.read(reinterpret_cast<char*>(data.data()), length)) {
+        outError = "Failed to read project: " + path;
+        return nullptr;
+    }
+    return deserialize(data, outError, outWarning, DocumentOrigin::localFile(path));
+}
+
 // ── PNG import helpers ────────────────────────────────────────────────────────
 
 struct LoadedPngImage {
@@ -483,7 +834,7 @@ struct LoadedPngImage {
 
 static std::string filenameOnly(const std::string& path) {
     try {
-        return std::filesystem::path(path).filename().string();
+        return std::filesystem::u8path(path).filename().u8string();
     }
     catch (...) {
         size_t slash = path.find_last_of("/\\");
@@ -504,6 +855,31 @@ static std::string lowercaseCopy(std::string s) {
     return s;
 }
 
+static bool naturalFilenameLess(const std::string& a, const std::string& b) {
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        const bool digitA = a[i] >= '0' && a[i] <= '9';
+        const bool digitB = b[j] >= '0' && b[j] <= '9';
+        if (digitA && digitB) {
+            size_t endA = i, endB = j;
+            while (endA < a.size() && a[endA] >= '0' && a[endA] <= '9') ++endA;
+            while (endB < b.size() && b[endB] >= '0' && b[endB] <= '9') ++endB;
+            size_t firstA = i, firstB = j;
+            while (firstA + 1 < endA && a[firstA] == '0') ++firstA;
+            while (firstB + 1 < endB && b[firstB] == '0') ++firstB;
+            if (endA - firstA != endB - firstB) return endA - firstA < endB - firstB;
+            int cmp = a.compare(firstA, endA - firstA, b, firstB, endB - firstB);
+            if (cmp != 0) return cmp < 0;
+            i = endA; j = endB;
+        } else {
+            if (a[i] != b[j]) return a[i] < b[j];
+            ++i; ++j;
+        }
+    }
+    if (i != a.size() || j != b.size()) return i == a.size();
+    return a < b; // Deterministic tie-break for differently padded numbers.
+}
+
 static bool loadPngImageFromDisk(const std::string& path,
                                  LoadedPngImage& outImage,
                                  std::string& outError) {
@@ -511,6 +887,10 @@ static bool loadPngImageFromDisk(const std::string& path,
     int h = 0;
     int channels = 0;
 
+    if (!stbi_info(path.c_str(), &w, &h, &channels) || w <= 0 || h <= 0 || w > 8192 || h > 8192) {
+        outError = "PNG size is invalid or out of range: " + path;
+        return false;
+    }
     uint8_t* rgba = stbi_load(
         path.c_str(),
         &w,
@@ -585,8 +965,8 @@ std::unique_ptr<Document> FileManager::loadPngSequenceAsDocument(
         sortedPaths.begin(),
         sortedPaths.end(),
         [](const std::string& a, const std::string& b) {
-            return lowercaseCopy(filenameOnly(a)) <
-                   lowercaseCopy(filenameOnly(b));
+            return naturalFilenameLess(lowercaseCopy(filenameOnly(a)),
+                                       lowercaseCopy(filenameOnly(b)));
         }
     );
 

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Framenote Studio
+GenericName=Pixel Animation Editor
+Comment=Lightweight frame-by-frame pixel animation editor
+Exec=FramenoteStudio %F
+Icon=framenote-studio
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=application/x-framenote;image/png;
+Keywords=pixel;animation;sprite;flipnote;aseprite;
+StartupWMClass=FramenoteStudio

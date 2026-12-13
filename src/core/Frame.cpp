@@ -1,5 +1,6 @@
 #include "core/Frame.h"
 #include <cstring>
+#include <stdexcept>
 
 namespace Framenote {
 
@@ -7,7 +8,9 @@ Frame::Frame(int width, int height)
     : m_width(width), m_height(height)
     , m_bufferWidth(width), m_bufferHeight(height)
 {
-    m_pixels.assign(static_cast<size_t>(width * height * 4), 0);
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
+        throw std::invalid_argument("Frame dimensions must be between 1 and 8192");
+    m_pixels.assign(static_cast<size_t>(width) * height * 4, 0);
 }
 
 uint32_t Frame::getPixel(int x, int y) const {
@@ -54,12 +57,17 @@ void Frame::clear(uint32_t argb) {
 }
 
 void Frame::setVisibleSize(int w, int h) {
+    if (w <= 0 || h <= 0 || w > m_bufferWidth || h > m_bufferHeight)
+        throw std::invalid_argument("Visible frame size must fit its buffer");
     // Only updates visible bounds — buffer data is untouched
     m_width  = w;
     m_height = h;
 }
 
 void Frame::restoreBuffer(std::vector<uint8_t> pixels, int bufW, int bufH) {
+    if (bufW <= 0 || bufH <= 0 || bufW > 8192 || bufH > 8192 ||
+        pixels.size() != static_cast<size_t>(bufW) * bufH * 4)
+        throw std::invalid_argument("Invalid frame pixel buffer");
     m_pixels       = std::move(pixels);
     m_bufferWidth  = bufW;
     m_bufferHeight = bufH;
@@ -68,6 +76,8 @@ void Frame::restoreBuffer(std::vector<uint8_t> pixels, int bufW, int bufH) {
 }
 
 void Frame::expandBuffer(int newW, int newH) {
+    if (newW <= 0 || newH <= 0 || newW > 8192 || newH > 8192)
+        throw std::invalid_argument("Frame dimensions must be between 1 and 8192");
     if (newW <= m_bufferWidth && newH <= m_bufferHeight) return;
 
     int finalW = newW > m_bufferWidth  ? newW : m_bufferWidth;

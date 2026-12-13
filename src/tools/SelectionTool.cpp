@@ -13,7 +13,6 @@ void SelectionTool::liftFloat(Document& doc, int frameIndex, const ToolEvent& e)
     if (e.tab->hasFloating) return;
 
     auto& frame = doc.frame(frameIndex);
-    int cw = doc.canvasSize().width;
     SelectionRect bounds = e.selection->bounds();
 
     e.tab->floatW       = bounds.w;
@@ -30,7 +29,7 @@ void SelectionTool::liftFloat(Document& doc, int frameIndex, const ToolEvent& e)
             int cx = bounds.x + px;
             int cy = bounds.y + py;
             if (!e.selection->isSelected(cx, cy)) continue;
-            size_t srcIdx = static_cast<size_t>((cy * cw + cx) * 4);
+            size_t srcIdx = static_cast<size_t>((cy * frame.bufferWidth() + cx) * 4);
             size_t dstIdx = static_cast<size_t>((py * bounds.w + px) * 4);
             const auto& src = frame.pixels();
             e.tab->floatPixels[dstIdx + 0] = src[srcIdx + 0];
@@ -44,14 +43,13 @@ void SelectionTool::liftFloat(Document& doc, int frameIndex, const ToolEvent& e)
     e.tab->hasFloating = true;
     e.tab->floatingSource = FloatingSource::Selection;
     doc.markDirty();
-    (void)cw;
 }
 
 void SelectionTool::stampFloat(Document& doc, int frameIndex, const ToolEvent& e) {
     if (!e.tab ||
         !e.tab->hasFloating ||
-        e.tab->floatingSource != FloatingSource::Selection) { 
-        return; 
+        e.tab->floatingSource != FloatingSource::Selection) {
+        return;
     }
 
     auto& frame = doc.frame(frameIndex);
@@ -82,19 +80,8 @@ void SelectionTool::stampFloat(Document& doc, int frameIndex, const ToolEvent& e
     if (e.selection) {
         int deltaX = ox - e.tab->floatStartX;
         int deltaY = oy - e.tab->floatStartY;
-        if (deltaX != 0 || deltaY != 0) {
-            int sw = e.selection->width();
-            int sh = e.selection->height();
-            Selection translated(sw, sh);
-            for (int y = 0; y < sh; ++y)
-                for (int x = 0; x < sw; ++x) {
-                    if (!e.selection->isSelected(x, y)) continue;
-                    int nx = x + deltaX, ny = y + deltaY;
-                    if (nx >= 0 && ny >= 0 && nx < sw && ny < sh)
-                        translated.setRect(nx, ny, 1, 1);
-                }
-            *e.selection = std::move(translated);
-        }
+        if (deltaX != 0 || deltaY != 0)
+            *e.selection = e.selection->translated(deltaX, deltaY);
     }
 
     e.tab->hasFloating = false;
@@ -108,7 +95,6 @@ void SelectionTool::stampFloat(Document& doc, int frameIndex, const ToolEvent& e
     e.tab->floatStartY = 0;
 
     doc.markDirty();
-    (void)cw; (void)ch;
 }
 
 // ── Public ────────────────────────────────────────────────────────────────────
@@ -116,17 +102,68 @@ void SelectionTool::stampFloat(Document& doc, int frameIndex, const ToolEvent& e
 void SelectionTool::commitFloat(Document& doc, int frameIndex, const ToolEvent& e) {
     stampFloat(doc, frameIndex, e);
     m_mode = Mode::Idle;
+    m_lassoPoints.clear();
 }
 
 void SelectionTool::deselect(const ToolEvent& e) {
     if (e.selection) e.selection->clear();
     m_mode = Mode::Idle;
+    m_lassoPoints.clear();
+}
+
+SelectionCombine SelectionTool::combineFromEvent(const ToolEvent& e) {
+    const bool subtract = e.altDown || (e.rightDown && !e.leftDown);
+    if (e.addToSelection && e.altDown) return SelectionCombine::Intersect;
+    if (subtract)                      return SelectionCombine::Subtract;
+    if (e.addToSelection)              return SelectionCombine::Add;
+    return SelectionCombine::Replace;
+}
+
+// Builds the gesture's shape and merges it into the selection.
+void SelectionTool::applyShape(const ToolEvent& e) {
+    if (!e.selection) return;
+
+    const int sw = e.selection->width();
+    const int sh = e.selection->height();
+    Selection shape(sw, sh);
+
+    const int x0 = std::min(m_startX, m_endX);
+    const int y0 = std::min(m_startY, m_endY);
+    const int x1 = std::max(m_startX, m_endX);
+    const int y1 = std::max(m_startY, m_endY);
+
+    switch (m_shape) {
+    case SelectionShape::Rectangle:
+        shape.addRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        break;
+    case SelectionShape::Ellipse:
+        shape.addEllipse(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        break;
+    case SelectionShape::Lasso:
+        if (m_lassoPoints.size() >= 2) shape.addPolygon(m_lassoPoints);
+        else shape.addRect(m_startX, m_startY, 1, 1);
+        break;
+    case SelectionShape::MagicWand:
+        return; // handled on press
+    }
+
+    if (m_combine == SelectionCombine::Replace) {
+        e.selection->clear();
+        e.selection->combine(shape, SelectionCombine::Add);
+    }
+    else {
+        e.selection->combine(shape, m_combine);
+    }
 }
 
 // ── Events ────────────────────────────────────────────────────────────────────
 void SelectionTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
     int px = static_cast<int>(e.canvasX);
     int py = static_cast<int>(e.canvasY);
+
+    m_shape   = e.selectionShape;
+    m_combine = combineFromEvent(e);
+    m_lassoPoints.clear();
 
     bool hasSelection =
         e.selection &&
@@ -169,9 +206,14 @@ void SelectionTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
 
     // Only allow insideFloatBounds to count as a move target when there is
     // no active selection mask. If a selection exists, the selection mask wins.
+    // Modifier gestures and the magic wand never move pixels, and a locked or
+    // hidden layer cannot have pixels lifted from it.
     bool insideMoveTarget =
-        insideSelection ||
-        (!hasSelection && insideFloatBounds);
+        (insideSelection ||
+         (!hasSelection && insideFloatBounds)) &&
+        (e.layerEditable || hasFloat) &&
+        m_combine == SelectionCombine::Replace &&
+        m_shape != SelectionShape::MagicWand;
 
     if (insideMoveTarget) {
         // Click inside existing selection/float: move it.
@@ -182,8 +224,27 @@ void SelectionTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
         m_dragLastX = px;
         m_dragLastY = py;
     }
-    else if (e.addToSelection && e.selection && !e.selection->isEmpty()) {
-        // Shift-click/drag outside: add to existing selection.
+    else if (m_shape == SelectionShape::MagicWand) {
+        if (e.tab && e.tab->hasFloating)
+            stampFloat(doc, frameIndex, e);
+
+        if (e.selection) {
+            Selection shape(e.selection->width(), e.selection->height());
+            shape.selectByColor(doc.frame(frameIndex), px, py, e.wandTolerance, e.wandContiguous);
+
+            if (m_combine == SelectionCombine::Replace) {
+                e.selection->clear();
+                e.selection->combine(shape, SelectionCombine::Add);
+            }
+            else {
+                e.selection->combine(shape, m_combine);
+            }
+        }
+
+        m_mode = Mode::Idle;
+    }
+    else if (m_combine != SelectionCombine::Replace && hasSelection) {
+        // Modifier drag: combine a new shape with the existing selection.
         if (e.tab && e.tab->hasFloating)
             stampFloat(doc, frameIndex, e);
 
@@ -192,6 +253,7 @@ void SelectionTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
         m_startY = py;
         m_endX   = px;
         m_endY   = py;
+        m_lassoPoints = {px, py};
     }
     else {
         // Plain left-click outside:
@@ -203,14 +265,14 @@ void SelectionTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
         if (e.selection)
             e.selection->clear();
 
+        m_combine = SelectionCombine::Replace;
         m_mode   = Mode::PendingSelecting;
         m_startX = px;
         m_startY = py;
         m_endX   = px;
         m_endY   = py;
+        m_lassoPoints = {px, py};
     }
-
-    (void)frameIndex;
 }
 
 void SelectionTool::onDrag(Document& doc, int frameIndex, const ToolEvent& e) {
@@ -231,11 +293,19 @@ void SelectionTool::onDrag(Document& doc, int frameIndex, const ToolEvent& e) {
             m_mode = Mode::Selecting;
             m_endX = px;
             m_endY = py;
+            if (m_shape == SelectionShape::Lasso) { m_lassoPoints.push_back(px); m_lassoPoints.push_back(py); }
         }
     }
     else if (m_mode == Mode::Selecting) {
         m_endX = px;
         m_endY = py;
+        if (m_shape == SelectionShape::Lasso) {
+            const size_t n = m_lassoPoints.size();
+            if (n < 2 || m_lassoPoints[n - 2] != px || m_lassoPoints[n - 1] != py) {
+                m_lassoPoints.push_back(px);
+                m_lassoPoints.push_back(py);
+            }
+        }
     }
 
     (void)doc;
@@ -247,6 +317,7 @@ void SelectionTool::onRelease(Document& doc, int frameIndex, const ToolEvent& e)
         // Clicked outside and released without dragging.
         // Selection was already cleared in onPress.
         m_mode = Mode::Idle;
+        m_lassoPoints.clear();
 
         (void)doc;
         (void)frameIndex;
@@ -257,26 +328,18 @@ void SelectionTool::onRelease(Document& doc, int frameIndex, const ToolEvent& e)
     if (m_mode == Mode::Selecting) {
         m_endX = static_cast<int>(e.canvasX);
         m_endY = static_cast<int>(e.canvasY);
-
-        int x0 = std::min(m_startX, m_endX);
-        int y0 = std::min(m_startY, m_endY);
-        int x1 = std::max(m_startX, m_endX);
-        int y1 = std::max(m_startY, m_endY);
-
-        int w = x1 - x0 + 1;
-        int h = y1 - y0 + 1;
-
-        if (e.selection && w > 0 && h > 0) {
-            if (e.rightDown && !e.leftDown)
-                e.selection->removeRect(x0, y0, w, h);
-            else if (e.addToSelection)
-                e.selection->addRect(x0, y0, w, h);
-            else
-                e.selection->setRect(x0, y0, w, h);
+        if (m_shape == SelectionShape::Lasso) {
+            const size_t n = m_lassoPoints.size();
+            if (n < 2 || m_lassoPoints[n - 2] != m_endX || m_lassoPoints[n - 1] != m_endY) {
+                m_lassoPoints.push_back(m_endX);
+                m_lassoPoints.push_back(m_endY);
+            }
         }
+        applyShape(e);
     }
 
     m_mode = Mode::Idle;
+    m_lassoPoints.clear();
 
     (void)doc;
     (void)frameIndex;

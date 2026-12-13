@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstddef>
+#include <vector>
 
 namespace Framenote {
 
@@ -101,6 +102,24 @@ void CanvasPanel::drawCanvasBase(
         );
     }
 
+    if (m_timeline->onionSkinNextEnabled() &&
+        m_timeline->currentFrame() + 1 < m_document->frameCount()) {
+        ImTextureID onionNext = (ImTextureID)(intptr_t)m_renderer->onionNextTexture();
+
+        uint8_t alpha = static_cast<uint8_t>(
+            m_timeline->onionSkinOpacity() * 255.0f
+        );
+
+        dl->AddImage(
+            onionNext,
+            {originX, originY},
+            {originX + canvasW, originY + canvasH},
+            {0, 0},
+            {1, 1},
+            IM_COL32(255, 120, 100, alpha)
+        );
+    }
+
     ImTextureID tid = (ImTextureID)(intptr_t)m_renderer->canvasTexture();
 
     dl->AddImage(
@@ -132,10 +151,50 @@ void CanvasPanel::drawRubberBandSelectionPreview(
     if (!selTool || !selTool->isSelecting())
         return;
 
+    const ImU32 fillColor = selTool->activeCombine() == SelectionCombine::Subtract
+        ? IM_COL32(230, 90, 70, 40)
+        : IM_COL32(44, 184, 213, 40);
+    const ImU32 lineColor = selTool->activeCombine() == SelectionCombine::Subtract
+        ? IM_COL32(230, 90, 70, 220)
+        : IM_COL32(44, 184, 213, 220);
+
     int x0 = std::min(selTool->startX(), selTool->endX());
     int y0 = std::min(selTool->startY(), selTool->endY());
     int x1 = std::max(selTool->startX(), selTool->endX());
     int y1 = std::max(selTool->startY(), selTool->endY());
+
+    if (selTool->activeShape() == SelectionShape::Ellipse) {
+        ShapeRasterizer::rasterizeEllipse(x0, y0, x1, y1, true, [&](int x, int y) {
+            float sx0 = originX + x * m_zoom;
+            float sy0 = originY + y * m_zoom;
+            dl->AddRectFilled({sx0, sy0}, {sx0 + m_zoom, sy0 + m_zoom}, fillColor);
+        });
+        ShapeRasterizer::rasterizeEllipse(x0, y0, x1, y1, false, [&](int x, int y) {
+            float sx0 = originX + x * m_zoom;
+            float sy0 = originY + y * m_zoom;
+            dl->AddRect({sx0, sy0}, {sx0 + m_zoom, sy0 + m_zoom}, lineColor);
+        });
+        return;
+    }
+
+    if (selTool->activeShape() == SelectionShape::Lasso) {
+        const auto& pts = selTool->lassoPoints();
+        const int n = static_cast<int>(pts.size() / 2);
+        if (n < 1) return;
+        std::vector<ImVec2> screen;
+        screen.reserve(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i)
+            screen.push_back({originX + (pts[i * 2] + 0.5f) * m_zoom,
+                              originY + (pts[i * 2 + 1] + 0.5f) * m_zoom});
+        if (n >= 2) {
+            dl->AddPolyline(screen.data(), n, IM_COL32(0, 0, 0, 180), ImDrawFlags_Closed, 3.0f);
+            dl->AddPolyline(screen.data(), n, lineColor, ImDrawFlags_Closed, 1.0f);
+        }
+        return;
+    }
+
+    if (selTool->activeShape() == SelectionShape::MagicWand)
+        return;
 
     float rx0 = originX + x0 * m_zoom;
     float ry0 = originY + y0 * m_zoom;
@@ -145,7 +204,7 @@ void CanvasPanel::drawRubberBandSelectionPreview(
     dl->AddRectFilled(
         {rx0, ry0},
         {rx1, ry1},
-        IM_COL32(44, 184, 213, 40)
+        fillColor
     );
 
     dl->AddRect(
@@ -160,7 +219,7 @@ void CanvasPanel::drawRubberBandSelectionPreview(
     dl->AddRect(
         {rx0, ry0},
         {rx1, ry1},
-        IM_COL32(44, 184, 213, 220),
+        lineColor,
         0.0f,
         0,
         1.0f

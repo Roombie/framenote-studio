@@ -1,0 +1,81 @@
+name: Build and package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            generator: ZIP
+          - name: Linux
+            os: ubuntu-latest
+            generator: "TGZ;DEB"
+          - name: macOS
+            os: macos-latest
+            generator: DragNDrop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev \
+            libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev libasound2-dev \
+            libpulse-dev libudev-dev libdbus-1-dev libibus-1.0-dev python3-pil
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Fetch vendored header libraries (Unix)
+        if: runner.os != 'Windows'
+        run: ./setup-deps.sh
+
+      - name: Fetch vendored header libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: setup-deps.bat < nul
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DFRAMENOTE_FETCH_SDL3=ON -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Decode exported fixtures with Pillow (Linux)
+        if: runner.os == 'Linux'
+        run: python3 tests/check_exports.py build/test-output
+
+      - name: Package
+        run: cpack --config build/CPackConfig.cmake -C Release -G "${{ matrix.generator }}" -B build/packages
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: FramenoteStudio-${{ matrix.name }}
+          path: |
+            build/packages/*.zip
+            build/packages/*.tar.gz
+            build/packages/*.deb
+            build/packages/*.dmg
+          if-no-files-found: error

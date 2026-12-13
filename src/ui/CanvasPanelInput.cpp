@@ -31,50 +31,53 @@ float fnClamp(float val, float lo, float hi) {
 void CanvasPanel::handleKeyboardShortcuts(bool ctrlHeld, bool popupOpen) {
     ImGuiIO& io = ImGui::GetIO();
 
-    if (ctrlHeld || io.WantTextInput || popupOpen)
+    if (ctrlHeld || io.WantTextInput || popupOpen || m_strokeActive || (m_tab && m_tab->ctrlDragActive))
         return;
 
-    if (ImGui::IsKeyPressed(ImGuiKey_B, false)) {
+    // Shift+letter chords belong to the main window (transforms, new layer).
+    const bool shiftHeld = io.KeyShift;
+
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_B, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Pencil);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_E, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_E, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Eraser);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Fill);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_I, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_I, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Eyedropper);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_L, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_L, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Line);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_R, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Rectangle);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_O, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_O, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Ellipse);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_M, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_M, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Select);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_V, false)) {
+    if (!shiftHeld && ImGui::IsKeyPressed(ImGuiKey_V, false)) {
         commitFloatIfNeeded();
         m_toolManager->selectTool(ToolType::Move);
     }
@@ -111,27 +114,23 @@ void CanvasPanel::handleKeyboardShortcuts(bool ctrlHeld, bool popupOpen) {
         m_toolManager->setBrushSize(m_toolManager->brushSize() + 1);
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-        m_timeline->nextFrame();
+    if (!m_strokeActive && !(m_tab && m_tab->ctrlDragActive) &&
+        ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
+        commitFloatIfNeeded();
+        m_timeline->pause();
+        if (io.KeyShift) m_timeline->setCurrentFrame(m_timeline->frameCount() - 1);
+        else m_timeline->nextFrame();
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
-        m_timeline->prevFrame();
+    if (!m_strokeActive && !(m_tab && m_tab->ctrlDragActive) &&
+        ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
+        commitFloatIfNeeded();
+        m_timeline->pause();
+        if (io.KeyShift) m_timeline->setCurrentFrame(0);
+        else m_timeline->prevFrame();
     }
 
-    if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
-        if (m_timeline->isPlaying())
-            m_timeline->pause();
 
-        m_timeline->setCurrentFrame(0);
-    }
-
-    if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-        if (m_timeline->isPlaying())
-            m_timeline->pause();
-
-        m_timeline->setCurrentFrame(m_timeline->frameCount() - 1);
-    }
 }
 
 void CanvasPanel::handleZoomInput(
@@ -282,11 +281,19 @@ void CanvasPanel::handleToolInput(
         );
     };
 
+    // Locked or hidden layers accept no pixel edits. Eyedropper reads only and
+    // Select may still create marquees (it refuses to lift pixels itself).
+    const bool layerEditable = m_document->activeLayerEditable();
+    const bool toolModifiesPixels =
+        activeTool != ToolType::Eyedropper &&
+        activeTool != ToolType::Select;
+
     bool canDraw =
         !spaceHeld &&
         !io.MouseDown[2] &&
         !popupOpen &&
-        !imguiCapturing;
+        !imguiCapturing &&
+        (layerEditable || !toolModifiesPixels);
 
     ImVec2 prevMousePos = {
         mousePos.x - mouseDelta.x,
@@ -411,11 +418,12 @@ void CanvasPanel::handleToolInput(
             io.MouseClicked[0] &&
             rawInCanvas;
 
-        if (ctrlHeld &&
+        if (m_tab && ctrlHeld &&
             isOverridableTool &&
             canDraw &&
+            layerEditable &&
             ctrlPressedInCanvas &&
-            !m_ctrlDragActive &&
+            !m_tab->ctrlDragActive &&
             !m_strokeActive) {
 
             int px = static_cast<int>(
@@ -423,23 +431,25 @@ void CanvasPanel::handleToolInput(
             int py = static_cast<int>(
                 std::floor((mousePos.y - originY) / m_zoom));
 
-            m_ctrlDragActive  = true;
-            m_ctrlDragLifted  = false;
-            m_ctrlDragIsWhole = (!m_selection || m_selection->isEmpty());
-            m_ctrlDragLastX   = px;
-            m_ctrlDragLastY   = py;
+            m_timeline->pause();
+            m_tab->ctrlDragActive  = true;
+            m_tab->ctrlDragLifted  = false;
+            m_tab->ctrlDragIsWhole = (!m_selection || m_selection->isEmpty());
+            m_tab->ctrlDragLastX   = px;
+            m_tab->ctrlDragLastY   = py;
 
+            commitFloatIfNeeded();
             pushCurrentFrameSnapshot();
         }
 
         // Stop ctrl-drag on mouse release or ctrl release
-        if (m_ctrlDragActive && (!drawingMouseDown || !ctrlHeld || !canDraw)) {
+        if (m_tab && m_tab->ctrlDragActive && (!drawingMouseDown || !ctrlHeld || !canDraw)) {
             // Stamp floating pixels back if we lifted them
-            if (m_ctrlDragLifted && m_tab && m_tab->hasFloating) {
+            if (m_tab->ctrlDragLifted && m_tab && m_tab->hasFloating) {
                 ToolEvent e = makeToolEventForActiveTool();
                 int fi = m_timeline->currentFrame();
 
-                if (m_ctrlDragIsWhole) {
+                if (m_tab->ctrlDragIsWhole) {
                     auto* moveTool = static_cast<MoveTool*>(
                         m_toolManager->getTool(ToolType::Move));
                     if (moveTool)
@@ -453,32 +463,40 @@ void CanvasPanel::handleToolInput(
                 }
             }
 
-            m_ctrlDragActive = false;
-            m_ctrlDragLifted = false;
+            m_tab->ctrlDragActive = false;
+            m_tab->ctrlDragLifted = false;
         }
 
         // Drive ctrl-drag while mouse is held
-        if (m_ctrlDragActive && drawingMouseDown && ctrlHeld && canDraw) {
+        if (m_tab && m_tab->ctrlDragActive && drawingMouseDown && ctrlHeld && canDraw) {
             int px = static_cast<int>(
                 std::floor((mousePos.x - originX) / m_zoom));
             int py = static_cast<int>(
                 std::floor((mousePos.y - originY) / m_zoom));
 
-            int dx = px - m_ctrlDragLastX;
-            int dy = py - m_ctrlDragLastY;
+            int dx = px - m_tab->ctrlDragLastX;
+            int dy = py - m_tab->ctrlDragLastY;
 
             if (dx != 0 || dy != 0) {
                 int fi = m_timeline->currentFrame();
                 ToolEvent e = makeToolEventForActiveTool();
 
-                if (!m_ctrlDragLifted) {
-                    m_ctrlDragLifted = true;
+                if (!m_tab->ctrlDragLifted) {
+                    m_tab->ctrlDragLifted = true;
 
-                    if (m_ctrlDragIsWhole) {
+                    if (m_tab->ctrlDragIsWhole) {
                         auto* moveTool = static_cast<MoveTool*>(
                             m_toolManager->getTool(ToolType::Move));
-                        if (moveTool)
+                        if (moveTool) {
                             moveTool->liftFloat(*m_document, fi, e);
+                            if (m_tab->hasFloating) {
+                                auto& frame = m_document->frame(fi);
+                                for (int y = 0; y < canvasH; ++y)
+                                    for (int x = 0; x < canvasW; ++x) frame.setPixel(x, y, 0);
+                                m_tab->floatCanvasErased = true;
+                                m_document->markDirty();
+                            }
+                        }
                     }
                     else {
                         auto* selTool = static_cast<SelectionTool*>(
@@ -493,8 +511,8 @@ void CanvasPanel::handleToolInput(
                     m_tab->floatOffsetY += dy;
                 }
 
-                m_ctrlDragLastX = px;
-                m_ctrlDragLastY = py;
+                m_tab->ctrlDragLastX = px;
+                m_tab->ctrlDragLastY = py;
             }
 
             return; // don't pass event to the active drawing tool
@@ -513,8 +531,10 @@ void CanvasPanel::handleToolInput(
 
         ToolEvent e = makeToolEventForActiveTool();
 
+        commitFloatIfNeeded();
         pushCurrentFrameSnapshot();
 
+        m_timeline->pause();
         m_strokeActive = true;
         m_strokeFrameIndex = fi;
 

@@ -1,5 +1,9 @@
 #include "ui/PalettePanel.h"
 #include "io/FileDialog.h"
+#include "io/PaletteIO.h"
+#include "io/Settings.h"
+#include "core/PaletteOps.h"
+#include "core/History.h"
 
 #include <imgui.h>
 #include <algorithm>
@@ -129,6 +133,7 @@ static Color outlineCandidate(Color c) {
 }
 
 static void applyLabColor(
+    PalettePanel& panel,
     Palette& palette,
     Document* document,
     Color color,
@@ -139,14 +144,12 @@ static void applyLabColor(
         : palette.primaryIndex();
 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-        palette.color(activeIndex) = color;
-        document->markDirty();
+        panel.setPaletteColor(activeIndex, color, false);
     }
 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-        palette.color(palette.secondaryIndex()) = color;
+        panel.setPaletteColor(palette.secondaryIndex(), color, false);
         editingSecondary = true;
-        document->markDirty();
     }
 
     if (ImGui::IsItemClicked(ImGuiMouseButton_Middle)) {
@@ -156,6 +159,7 @@ static void applyLabColor(
 }
 
 static void drawLabSwatch(
+    PalettePanel& panel,
     const char* label,
     Color color,
     Palette& palette,
@@ -170,7 +174,7 @@ static void drawLabSwatch(
 
     ImGui::ColorButton(label, toImVec4(color), flags, {24, 24});
 
-    applyLabColor(palette, document, color, editingSecondary);
+    applyLabColor(panel, palette, document, color, editingSecondary);
 
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
@@ -185,6 +189,7 @@ static void drawLabSwatch(
 }
 
 static void renderColorRampSuggestions(
+    PalettePanel& panel,
     Palette& palette,
     Document* document,
     bool& editingSecondary
@@ -233,61 +238,95 @@ static void renderColorRampSuggestions(
 
     ImGui::Text("Ramp");
 
-    drawLabSwatch("Shadow 2", shadow2, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Shadow 2", shadow2, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Shadow 1", shadow1, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Shadow 1", shadow1, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Darker", darker, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Darker", darker, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Base", base, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Base", base, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Lighter", lighter, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Lighter", lighter, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Highlight", highlight, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Highlight", highlight, palette, document, editingSecondary);
 
     ImGui::Spacing();
 
     ImGui::Text("Temperature");
 
-    drawLabSwatch("Cooler", cool, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Cooler", cool, palette, document, editingSecondary);
     ImGui::SameLine();
 
-    drawLabSwatch("Warmer", warm, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Warmer", warm, palette, document, editingSecondary);
 
     ImGui::Spacing();
 
     ImGui::Text("Utility");
 
-    drawLabSwatch("Outline", outline, palette, document, editingSecondary);
+    drawLabSwatch(panel, "Outline", outline, palette, document, editingSecondary);
 }
 
-PalettePanel::PalettePanel(
-    Document* document,
-    bool& editingSecondary,
-    std::vector<int>& selection,
-    bool& gestureActive,
-    bool& gestureSelecting,
-    bool& gestureStartedOnSelected,
-    int& gestureStartIndex
-)
-    : m_document(document)
-    , m_editingSecondary(editingSecondary)
-    , m_selection(selection)
-    , m_gestureActive(gestureActive)
-    , m_gestureSelecting(gestureSelecting)
-    , m_gestureStartedOnSelected(gestureStartedOnSelected)
-    , m_gestureStartIndex(gestureStartIndex)
+PalettePanel::PalettePanel(DocumentTab* tab)
+    : m_tab(tab)
+    , m_document(tab->document.get())
+    , m_editingSecondary(tab->paletteEditingSecondary)
+    , m_selection(tab->paletteSelection)
+    , m_gestureActive(tab->paletteGestureActive)
+    , m_gestureSelecting(tab->paletteGestureSelecting)
+    , m_gestureStartedOnSelected(tab->paletteGestureStartedOnSelected)
+    , m_gestureStartIndex(tab->paletteGestureStartIndex)
 {}
 
-void PalettePanel::render() {
+void PalettePanel::pushPaletteHistory() {
+    if (m_tab && m_tab->history && m_tab->timeline)
+        m_tab->history->push(History::capturePalette(*m_document, m_tab->timeline->currentFrame()));
+}
+
+void PalettePanel::setPaletteColor(int index, Color color, bool continuous) {
+    Palette& palette = m_document->palette();
+
+    if (index < 0 || index >= palette.size())
+        return;
+
+    const Color old = palette.color(index);
+
+    if (old.r == color.r && old.g == color.g && old.b == color.b && old.a == color.a)
+        return;
+
+    const bool remap = Settings::instance().values().remapPixelsOnPaletteEdit;
+
+    if (remap && m_tab && m_tab->history && m_tab->timeline) {
+        // One full snapshot per gesture keeps a picker drag undoable in one step.
+        if (!continuous || !m_tab->paletteRemapHistoryPushed) {
+            m_tab->history->push(History::captureDocument(*m_document, m_tab->timeline->currentFrame()));
+            m_tab->paletteRemapHistoryPushed = continuous;
+        }
+
+        PaletteOps::replaceColor(*m_document, old.toRGBA(), color.toRGBA());
+    }
+
+    palette.color(index) = color;
+    m_document->markDirty();
+}
+
+void PalettePanel::render(bool* open) {
     ImGuiWindowFlags flags = ImGuiWindowFlags_None;
 
-    ImGui::Begin("Palette", nullptr, flags);
+    if (!ImGui::Begin("Palette", open, flags)) {
+        ImGui::End();
+        return;
+    }
+
+    if (m_tab && !ImGui::IsAnyItemActive() &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        m_tab->paletteRemapHistoryPushed = false;
+    }
 
     ImGui::BeginChild(
         "##palette-scroll",
@@ -1013,15 +1052,13 @@ void PalettePanel::renderColorChooser(Palette& palette) {
 
     if (changed) {
         if (editingSecondaryNow) {
-            secondary = fromFloatColor(pickerEdit);
+            setPaletteColor(secondaryIndex, fromFloatColor(pickerEdit), true);
             m_editingSecondary = true;
         }
         else {
-            primary = fromFloatColor(pickerEdit);
+            setPaletteColor(primaryIndex, fromFloatColor(pickerEdit), true);
             m_editingSecondary = false;
         }
-
-        m_document->markDirty();
     }
 
     ImGui::Spacing();
@@ -1033,9 +1070,8 @@ void PalettePanel::renderColorChooser(Palette& palette) {
     ImGui::PushItemWidth(safePanelWidth(80.0f));
 
     if (ImGui::ColorEdit4("##primary-edit", primaryEdit, editFlags)) {
-        primary = fromFloatColor(primaryEdit);
+        setPaletteColor(primaryIndex, fromFloatColor(primaryEdit), true);
         m_editingSecondary = false;
-        m_document->markDirty();
     }
 
     ImGui::PopItemWidth();
@@ -1047,76 +1083,199 @@ void PalettePanel::renderColorChooser(Palette& palette) {
     ImGui::PushItemWidth(safePanelWidth(80.0f));
 
     if (ImGui::ColorEdit4("##secondary-edit", secondaryEdit, editFlags)) {
-        secondary = fromFloatColor(secondaryEdit);
+        setPaletteColor(secondaryIndex, fromFloatColor(secondaryEdit), true);
         m_editingSecondary = true;
-        m_document->markDirty();
     }
 
     ImGui::PopItemWidth();
 
-    renderColorRampSuggestions(palette, m_document, m_editingSecondary);
+    (void)primary;
+    (void)secondary;
+
+    renderColorRampSuggestions(*this, palette, m_document, m_editingSecondary);
 }
 
 void PalettePanel::renderToolbar(Palette& palette) {
+    static std::string status;
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
     float safeW = safePanelWidth(140.0f);
     float spacing = ImGui::GetStyle().ItemSpacing.x;
-    float btnW = (safeW - spacing * 2.0f) / 3.0f;
+    float btnW = (safeW - spacing * 3.0f) / 4.0f;
 
-    if (btnW < 44.0f)
-        btnW = 44.0f;
+    if (btnW < 40.0f)
+        btnW = 40.0f;
 
-    if (ImGui::Button("Load##palette", {btnW, 0})) {
+    auto currentColors = [&]() {
+        std::vector<Color> colors;
+        colors.reserve(static_cast<size_t>(palette.size()));
+        for (int i = 0; i < palette.size(); ++i) colors.push_back(palette.color(i));
+        return colors;
+    };
+
+    auto applyColors = [&](std::vector<Color> colors, const std::string& message) {
+        if (colors.empty())
+            return;
+        pushPaletteHistory();
+        palette.setColors(std::move(colors));
+        m_selection.clear();
+        m_gestureActive = false;
+        m_gestureSelecting = false;
+        m_gestureStartedOnSelected = false;
+        m_gestureStartIndex = -1;
+        m_document->markDirty();
+        status = message;
+    };
+
+    // ── Presets ──────────────────────────────────────────────────────────────
+    if (ImGui::Button("Presets##palette", {btnW, 0}))
+        ImGui::OpenPopup("##PalettePresets");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replace the palette with a built-in one (undoable)");
+
+    if (ImGui::BeginPopup("##PalettePresets")) {
+        for (const auto& preset : palettePresets()) {
+            const std::string label = preset.name + "  (" + std::to_string(preset.colors.size()) + ")";
+            if (ImGui::MenuItem(label.c_str()))
+                applyColors(preset.colors, "Loaded preset: " + preset.name);
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::SameLine();
+
+    // ── Import ───────────────────────────────────────────────────────────────
+    if (ImGui::Button("Import##palette", {btnW, 0})) {
         std::string path = FileDialog::openFile(
-            "Framenote Palette\0*.pal\0All Files\0*.*\0",
-            "Load Palette"
+            "Palette Files (pal, gpl, txt, hex)\0*.pal;*.gpl;*.txt;*.hex\0All Files\0*.*\0",
+            "Import Palette"
         );
 
         if (!path.empty()) {
-            if (palette.load(path))
-                m_document->markDirty();
+            std::vector<Color> colors;
+            std::string error;
+            PaletteIO::Format format = PaletteIO::Format::Auto;
+
+            if (PaletteIO::load(path, colors, error, &format))
+                applyColors(colors, std::string("Imported ") + PaletteIO::formatName(format) +
+                                    " (" + std::to_string(colors.size()) + " colors)");
+            else
+                status = "Import failed: " + error;
         }
     }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Framenote .pal, GIMP .gpl, JASC .pal, Paint.NET .txt, hex list .hex");
 
     ImGui::SameLine();
 
-    if (ImGui::Button("Save##palette", {btnW, 0})) {
-        std::string path = FileDialog::saveFile(
-            "Framenote Palette\0*.pal\0All Files\0*.*\0",
-            "Save Palette",
-            "palette.pal"
-        );
+    // ── Export ───────────────────────────────────────────────────────────────
+    if (ImGui::Button("Export##palette", {btnW, 0}))
+        ImGui::OpenPopup("##PaletteExport");
 
-        if (!path.empty())
-            palette.save(path);
+    if (ImGui::BeginPopup("##PaletteExport")) {
+        struct ExportItem { const char* label; PaletteIO::Format format; const char* filter; const char* ext; };
+        const ExportItem items[] = {
+            { "Framenote palette (.pal)", PaletteIO::Format::Framenote,   "Framenote Palette\0*.pal\0All Files\0*.*\0", "pal" },
+            { "GIMP palette (.gpl)",      PaletteIO::Format::GimpGpl,     "GIMP Palette\0*.gpl\0All Files\0*.*\0",      "gpl" },
+            { "JASC palette (.pal)",      PaletteIO::Format::JascPal,     "JASC Palette\0*.pal\0All Files\0*.*\0",      "pal" },
+            { "Paint.NET palette (.txt)", PaletteIO::Format::PaintNetTxt, "Paint.NET Palette\0*.txt\0All Files\0*.*\0", "txt" },
+            { "Hex list (.hex)",          PaletteIO::Format::Hex,         "Hex Palette\0*.hex\0All Files\0*.*\0",       "hex" },
+        };
+        for (const auto& item : items) {
+            if (!ImGui::MenuItem(item.label))
+                continue;
+            std::string path = FileDialog::saveFile(item.filter, item.ext, "Export Palette");
+            if (path.empty())
+                continue;
+            std::string error;
+            if (PaletteIO::save(path, currentColors(), item.format, error))
+                status = std::string("Exported ") + PaletteIO::formatName(item.format);
+            else
+                status = "Export failed: " + error;
+        }
+        ImGui::EndPopup();
     }
 
     ImGui::SameLine();
 
-    if (ImGui::Button("Reset##palette", {btnW, 0})) {
-        ImGui::OpenPopup("##ResetPalette");
-    }
+    // ── More ─────────────────────────────────────────────────────────────────
+    if (ImGui::Button("More##palette", {btnW, 0}))
+        ImGui::OpenPopup("##PaletteMore");
 
-    if (ImGui::BeginPopup("##ResetPalette")) {
-        ImGui::Text("Reset palette to default?");
+    if (ImGui::BeginPopup("##PaletteMore")) {
+        if (ImGui::MenuItem("Palette from Sprite")) {
+            std::vector<Color> colors = PaletteOps::extractColors(*m_document, 255);
+            if (colors.empty()) {
+                status = "No opaque pixels found in the sprite";
+            }
+            else {
+                colors.insert(colors.begin(), Color::transparent());
+                applyColors(std::move(colors), "Palette built from the sprite's colors");
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Collect every color used by any frame or layer, most used first");
+
         ImGui::Separator();
 
-        if (ImGui::Button("Yes", {60, 0})) {
-            palette.loadDefault();
-            m_document->markDirty();
-            ImGui::CloseCurrentPopup();
+        if (ImGui::MenuItem("Sort by Hue"))
+            applyColors(PaletteOps::sortedByHue(currentColors()), "Sorted by hue");
+
+        if (ImGui::MenuItem("Sort by Lightness"))
+            applyColors(PaletteOps::sortedByLightness(currentColors()), "Sorted by lightness");
+
+        if (ImGui::MenuItem("Remove Duplicates")) {
+            std::vector<Color> colors = PaletteOps::withoutDuplicates(currentColors());
+            if (static_cast<int>(colors.size()) == palette.size())
+                status = "No duplicate colors";
+            else
+                applyColors(std::move(colors), "Removed duplicate colors");
         }
 
-        ImGui::SameLine();
-
-        if (ImGui::Button("Cancel", {70, 0})) {
-            ImGui::CloseCurrentPopup();
+        if (ImGui::MenuItem("Remove Unused Colors")) {
+            std::vector<Color> colors = currentColors();
+            std::vector<bool> used = PaletteOps::usedFlags(*m_document, colors);
+            std::vector<Color> kept;
+            for (int i = 0; i < static_cast<int>(colors.size()); ++i) {
+                const bool keep = used[static_cast<size_t>(i)] || colors[i].a == 0 ||
+                                  i == palette.primaryIndex() || i == palette.secondaryIndex();
+                if (keep) kept.push_back(colors[i]);
+            }
+            if (kept.size() == colors.size())
+                status = "Every color is in use";
+            else
+                applyColors(std::move(kept), "Removed " + std::to_string(colors.size() - kept.size()) + " unused colors");
         }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keeps transparent entries and the primary/secondary colors");
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem("Reset to Default Palette")) {
+            Palette fresh;
+            fresh.loadDefault();
+            std::vector<Color> colors;
+            for (int i = 0; i < fresh.size(); ++i) colors.push_back(fresh.color(i));
+            applyColors(std::move(colors), "Palette reset to default");
+        }
+
+        ImGui::Separator();
+
+        bool remap = Settings::instance().values().remapPixelsOnPaletteEdit;
+        if (ImGui::Checkbox("Remap pixels when editing colors", &remap)) {
+            Settings::instance().values().remapPixelsOnPaletteEdit = remap;
+            Settings::instance().save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Editing a palette color also recolors every pixel that used it (undoable)");
 
         ImGui::EndPopup();
+    }
+
+    if (!status.empty()) {
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + safeW);
+        ImGui::TextDisabled("%s", status.c_str());
+        ImGui::PopTextWrapPos();
     }
 }
 

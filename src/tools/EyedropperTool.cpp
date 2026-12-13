@@ -1,3 +1,4 @@
+#include <climits>
 #include "tools/EyedropperTool.h"
 
 namespace Framenote {
@@ -5,7 +6,8 @@ namespace Framenote {
 void EyedropperTool::onPress(Document& doc, int frameIndex, const ToolEvent& e) {
     int x = static_cast<int>(e.canvasX);
     int y = static_cast<int>(e.canvasY);
-    uint32_t rgba = doc.frame(frameIndex).getPixel(x, y);
+    // Sample what the user sees: all visible layers blended together.
+    uint32_t rgba = doc.compositePixel(frameIndex, x, y);
 
     // Find closest palette color or just select the raw color
     // For now, find the closest match in the palette

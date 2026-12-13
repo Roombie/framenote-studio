@@ -1,6 +1,8 @@
 #include "io/RecentFiles.h"
+#include "io/AtomicFile.h"
 
 #include "core/Frame.h"
+#include "core/Thumbnail.h"
 
 #include <nlohmann/json.hpp>
 #include <SDL3/SDL.h>
@@ -29,59 +31,11 @@ std::vector<uint32_t> RecentFiles::buildThumbnail(
     outWidth = ThumbSize;
     outHeight = ThumbSize;
 
-    std::vector<uint32_t> pixels(ThumbSize * ThumbSize, 0x00000000);
-
     if (doc.frameCount() <= 0)
-        return pixels;
+        return std::vector<uint32_t>(ThumbSize * ThumbSize, 0x00000000);
 
-    int srcW = doc.canvasSize().width;
-    int srcH = doc.canvasSize().height;
-
-    if (srcW <= 0 || srcH <= 0)
-        return pixels;
-
-    const Frame& frame = doc.frame(0);
-
-    float scaleX = static_cast<float>(ThumbSize) / static_cast<float>(srcW);
-    float scaleY = static_cast<float>(ThumbSize) / static_cast<float>(srcH);
-    float scale = std::min(scaleX, scaleY);
-
-    int drawW = static_cast<int>(srcW * scale);
-    int drawH = static_cast<int>(srcH * scale);
-
-    if (drawW < 1) drawW = 1;
-    if (drawH < 1) drawH = 1;
-
-    if (drawW > ThumbSize) drawW = ThumbSize;
-    if (drawH > ThumbSize) drawH = ThumbSize;
-
-    int offsetX = (ThumbSize - drawW) / 2;
-    int offsetY = (ThumbSize - drawH) / 2;
-
-    for (int y = 0; y < drawH; ++y) {
-        int srcY = (y * srcH) / drawH;
-
-        if (srcY < 0)
-            srcY = 0;
-
-        if (srcY >= srcH)
-            srcY = srcH - 1;
-
-        for (int x = 0; x < drawW; ++x) {
-            int srcX = (x * srcW) / drawW;
-
-            if (srcX < 0)
-                srcX = 0;
-
-            if (srcX >= srcW)
-                srcX = srcW - 1;
-
-            pixels[(offsetY + y) * ThumbSize + (offsetX + x)] =
-                frame.getPixel(srcX, srcY);
-        }
-    }
-
-    return pixels;
+    // Composite of all visible layers of the first frame.
+    return buildDocumentThumbnail(doc, 0, ThumbSize);
 }
 
 RecentFiles::RecentFiles() {
@@ -107,10 +61,10 @@ std::string RecentFiles::configPath() const {
 }
 
 std::string RecentFiles::fileNameFromPath(const std::string& path) {
-    std::filesystem::path p(path);
+    std::filesystem::path p = std::filesystem::u8path(path);
 
-    if (!p.filename().string().empty())
-        return p.filename().string();
+    if (!p.filename().u8string().empty())
+        return p.filename().u8string();
 
     return path;
 }
@@ -248,12 +202,9 @@ void RecentFiles::save() const {
 
     j["recentFiles"] = recent;
 
-    std::ofstream file(configPath(), std::ios::binary);
-
-    if (!file.is_open())
-        return;
-
-    file << j.dump(2);
+    std::string error;
+    if (!writeAtomicText(configPath(), j.dump(2), error))
+        SDL_Log("Recent files save failed: %s", error.c_str());
 }
 
 void RecentFiles::addOrUpdate(const std::string& path, const Document& doc) {

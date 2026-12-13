@@ -5,8 +5,11 @@
 
 namespace Framenote {
 
-void ToolsPanel::render() {
-    ImGui::Begin("Tools", nullptr, ImGuiWindowFlags_NoScrollbar);
+void ToolsPanel::render(bool* open) {
+    if (!ImGui::Begin("Tools", open, ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::End();
+        return;
+    }
 
     struct ToolBtn {
         ToolType      type;
@@ -100,6 +103,41 @@ void ToolsPanel::render() {
             m_toolManager->setBrushSize(bsize);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Brush size  ( [ / ] )");
+    }
+
+    // Selection shape and magic wand options
+    if (active == ToolType::Select) {
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        struct ShapeBtn { SelectionShape shape; const char* label; const char* tooltip; };
+        const ShapeBtn shapes[] = {
+            { SelectionShape::Rectangle, "Rect",  "Rectangle marquee" },
+            { SelectionShape::Ellipse,   "Elli",  "Ellipse marquee" },
+            { SelectionShape::Lasso,     "Lasso", "Freehand lasso" },
+            { SelectionShape::MagicWand, "Wand",  "Magic wand: click a color on the active layer" },
+        };
+        const float w = ImGui::GetContentRegionAvail().x;
+        for (const auto& s : shapes) {
+            const bool on = m_toolManager->selectionShape() == s.shape;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.17f, 0.72f, 0.84f, 0.35f));
+            if (ImGui::Button(s.label, {w, 0})) m_toolManager->setSelectionShape(s.shape);
+            if (on) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s\nShift: add   Alt: subtract   Shift+Alt: intersect", s.tooltip);
+        }
+
+        if (m_toolManager->selectionShape() == SelectionShape::MagicWand) {
+            int tolerance = m_toolManager->wandTolerance();
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::SliderInt("##wand-tol", &tolerance, 0, 255, "Tol %d"))
+                m_toolManager->setWandTolerance(tolerance);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Color tolerance (max channel difference)");
+            bool contiguous = m_toolManager->wandContiguous();
+            if (ImGui::Checkbox("Contig.", &contiguous)) m_toolManager->setWandContiguous(contiguous);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Contiguous: only connected pixels. Off: every matching pixel");
+        }
     }
 
     // Rectangle and Ellipse share the filled toggle

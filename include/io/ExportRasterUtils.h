@@ -11,6 +11,8 @@
 namespace Framenote {
 namespace ExportRasterUtils {
 
+bool validateRasterSize(int canvasW, int canvasH, int scale, int& outW, int& outH, std::string& error);
+
 bool normalizeFrameRange(
     const Document& doc,
     const ExportRasterOptions& opts,

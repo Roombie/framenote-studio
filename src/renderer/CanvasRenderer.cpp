@@ -1,4 +1,5 @@
 #include "renderer/CanvasRenderer.h"
+#include <SDL3/SDL.h>
 #include <vector>
 #include <cstring>
 
@@ -15,26 +16,29 @@ CanvasRenderer::~CanvasRenderer() {
     destroyTextures();
 }
 
-void CanvasRenderer::createTextures() {
-    m_canvasTex = SDL_CreateTexture(m_renderer,
+SDL_Texture* CanvasRenderer::createStreamingTexture() {
+    SDL_Texture* tex = SDL_CreateTexture(m_renderer,
         SDL_PIXELFORMAT_ARGB8888,
         SDL_TEXTUREACCESS_STREAMING,
         m_canvasW, m_canvasH);
-    SDL_SetTextureBlendMode(m_canvasTex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(m_canvasTex, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    return tex;
+}
 
-    m_onionTex = SDL_CreateTexture(m_renderer,
-        SDL_PIXELFORMAT_ARGB8888,
-        SDL_TEXTUREACCESS_STREAMING,
-        m_canvasW, m_canvasH);
-    SDL_SetTextureBlendMode(m_onionTex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(m_onionTex, SDL_SCALEMODE_NEAREST);
+void CanvasRenderer::createTextures() {
+    m_canvasTex    = createStreamingTexture();
+    m_onionTex     = createStreamingTexture();
+    m_onionNextTex = createStreamingTexture();
+    m_previewTex   = createStreamingTexture();
 }
 
 void CanvasRenderer::destroyTextures() {
-    if (m_canvasTex)  { SDL_DestroyTexture(m_canvasTex);  m_canvasTex  = nullptr; }
-    if (m_onionTex)   { SDL_DestroyTexture(m_onionTex);   m_onionTex   = nullptr; }
-    if (m_checkerTex) { SDL_DestroyTexture(m_checkerTex); m_checkerTex = nullptr; }
+    if (m_canvasTex)    { SDL_DestroyTexture(m_canvasTex);    m_canvasTex    = nullptr; }
+    if (m_onionTex)     { SDL_DestroyTexture(m_onionTex);     m_onionTex     = nullptr; }
+    if (m_onionNextTex) { SDL_DestroyTexture(m_onionNextTex); m_onionNextTex = nullptr; }
+    if (m_previewTex)   { SDL_DestroyTexture(m_previewTex);   m_previewTex   = nullptr; }
+    if (m_checkerTex)   { SDL_DestroyTexture(m_checkerTex);   m_checkerTex   = nullptr; }
 }
 
 void CanvasRenderer::resize(int newW, int newH) {
@@ -76,10 +80,12 @@ void CanvasRenderer::buildCheckerboard(float squareSizeCanvasPx) {
                       pixels.data(), m_canvasW * sizeof(uint32_t));
 }
 
-void CanvasRenderer::uploadFrame(const Frame& frame) {
+void CanvasRenderer::uploadCropped(SDL_Texture* texture, const Frame& frame) {
+    if (!texture) return;
+
     if (frame.bufferWidth() == m_canvasW && frame.bufferHeight() == m_canvasH) {
         // Fast path: buffer matches canvas exactly
-        SDL_UpdateTexture(m_canvasTex, nullptr,
+        SDL_UpdateTexture(texture, nullptr,
                           frame.pixels().data(), m_canvasW * 4);
         return;
     }
@@ -89,7 +95,7 @@ void CanvasRenderer::uploadFrame(const Frame& frame) {
         static_cast<size_t>(m_canvasW * m_canvasH * 4), 0);
     const auto& src = frame.pixels();
     int bufW  = frame.bufferWidth();
-    int copyW = m_canvasW < bufW                ? m_canvasW                : bufW;
+    int copyW = m_canvasW < bufW                 ? m_canvasW                 : bufW;
     int copyH = m_canvasH < frame.bufferHeight() ? m_canvasH : frame.bufferHeight();
 
     for (int y = 0; y < copyH; ++y) {
@@ -98,29 +104,36 @@ void CanvasRenderer::uploadFrame(const Frame& frame) {
                     static_cast<size_t>(copyW * 4));
     }
 
-    SDL_UpdateTexture(m_canvasTex, nullptr, visible.data(), m_canvasW * 4);
+    SDL_UpdateTexture(texture, nullptr, visible.data(), m_canvasW * 4);
+}
+
+void CanvasRenderer::uploadFrame(const Frame& frame) {
+    uploadCropped(m_canvasTex, frame);
+}
+
+void CanvasRenderer::uploadComposite(const uint8_t* bgra) {
+    if (!bgra || !m_canvasTex) return;
+    SDL_UpdateTexture(m_canvasTex, nullptr, bgra, m_canvasW * 4);
 }
 
 void CanvasRenderer::uploadOnionFrame(const Frame& frame, float opacity) {
-    if (frame.bufferWidth() == m_canvasW && frame.bufferHeight() == m_canvasH) {
-        SDL_UpdateTexture(m_onionTex, nullptr,
-                          frame.pixels().data(), m_canvasW * 4);
-    } else {
-        std::vector<uint8_t> visible(
-            static_cast<size_t>(m_canvasW * m_canvasH * 4), 0);
-        const auto& src = frame.pixels();
-        int bufW  = frame.bufferWidth();
-        int copyW = m_canvasW < bufW                 ? m_canvasW                 : bufW;
-        int copyH = m_canvasH < frame.bufferHeight() ? m_canvasH : frame.bufferHeight();
-        for (int y = 0; y < copyH; ++y) {
-            std::memcpy(visible.data() + y * m_canvasW * 4,
-                        src.data()     + y * bufW * 4,
-                        static_cast<size_t>(copyW * 4));
-        }
-        SDL_UpdateTexture(m_onionTex, nullptr, visible.data(), m_canvasW * 4);
-    }
+    uploadCropped(m_onionTex, frame);
     SDL_SetTextureAlphaMod(m_onionTex, static_cast<uint8_t>(opacity * 255.0f));
     SDL_SetTextureColorMod(m_onionTex, 100, 180, 255);
+}
+
+void CanvasRenderer::uploadOnion(const uint8_t* bgra, bool next, float opacity) {
+    SDL_Texture* tex = next ? m_onionNextTex : m_onionTex;
+    if (!bgra || !tex) return;
+    SDL_UpdateTexture(tex, nullptr, bgra, m_canvasW * 4);
+    SDL_SetTextureAlphaMod(tex, static_cast<uint8_t>(opacity * 255.0f));
+    if (next) SDL_SetTextureColorMod(tex, 255, 120, 100);
+    else      SDL_SetTextureColorMod(tex, 100, 180, 255);
+}
+
+void CanvasRenderer::uploadPreview(const uint8_t* bgra) {
+    if (!bgra || !m_previewTex) return;
+    SDL_UpdateTexture(m_previewTex, nullptr, bgra, m_canvasW * 4);
 }
 
 bool CanvasRenderer::screenToCanvas(float sx, float sy,

@@ -4,6 +4,8 @@
 namespace Framenote {
 
 ThemeMode Theme::s_current = ThemeMode::Dark;
+float     Theme::s_displayScale = 1.0f;
+float     Theme::s_userScale    = 1.0f;
 
 // Helper: convert 0xRRGGBB hex to ImVec4 with alpha
 static ImVec4 hex(unsigned int rgb, float a = 1.0f) {
@@ -118,6 +120,7 @@ void Theme::applyDark() {
     c[ImGuiCol_ModalWindowDimBg]  = hex(0x000000, 0.5f);
 
     s_current = ThemeMode::Dark;
+    applyScale();
 }
 
 void Theme::applyLight() {
@@ -207,6 +210,7 @@ void Theme::applyLight() {
     c[ImGuiCol_ModalWindowDimBg]  = hex(0x000000, 0.2f);
 
     s_current = ThemeMode::Light;
+    applyScale();
 }
 
 void Theme::apply(ThemeMode mode) {
@@ -218,6 +222,20 @@ void Theme::apply(ThemeMode mode) {
 
 void Theme::toggle() {
     apply(s_current == ThemeMode::Dark ? ThemeMode::Light : ThemeMode::Dark);
+}
+
+void Theme::setScale(float displayScale, float userScale) {
+    s_displayScale = displayScale > 0.1f ? displayScale : 1.0f;
+    s_userScale = userScale > 0.1f ? userScale : 1.0f;
+    apply(s_current);
+}
+
+void Theme::applyScale() {
+    ImGuiStyle& s = ImGui::GetStyle();
+    const float total = scale();
+    // apply*() always starts from base sizes, so scaling is not cumulative.
+    s.ScaleAllSizes(total);
+    s.FontScaleMain = total;
 }
 
 } // namespace Framenote

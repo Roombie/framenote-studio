@@ -21,14 +21,24 @@ public:
 
 private:
     void renderMenuBar();
+    void renderLayerMenu();
     void renderCanvasSizeDialog();
     void renderExportDialog();
     void renderOnionOpacityDialog();
+    void renderPreferencesDialog();
+    void renderLayoutDialogs();
     void renderErrorDialog();
+    void renderInfoDialog();
     void renderDropImportDialog();
 
     void showError(const std::string& msg);
+    void showInfo(const std::string& msg);
     bool doSave(DocumentTab* tab, const std::string& path);
+    bool openFramenoteFile(const std::string& path, std::string& outError);
+
+    // Commits floating pixels, pauses playback, and records a full document
+    // entry so the next structural change is undoable.
+    void pushFullHistory(DocumentTab* tab);
 
     enum class ExportType {
         GIF,
@@ -74,11 +84,15 @@ private:
     bool        m_showCanvasSizeDialog = false;
     bool        m_showExportDialog     = false;
     bool        m_showErrorDialog      = false;
+    bool        m_showInfoDialog       = false;
+    bool        m_showPreferences      = false;
+    bool        m_showSaveLayoutDialog = false;
+    char        m_layoutNameBuffer[64] = "My Layout";
     ExportType  m_exportType           = ExportType::GIF;
 
     int         m_newCanvasW           = 128;
     int         m_newCanvasH           = 128;
-    
+
     // Export settings
     int  m_exportFps           = 8;
     bool m_exportLoop          = true;
@@ -99,6 +113,7 @@ private:
 
     std::string m_statusMsg;
     std::string m_errorMsg;
+    std::string m_infoMsg;
 };
 
 } // namespace Framenote
